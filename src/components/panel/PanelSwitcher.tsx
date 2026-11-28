@@ -385,7 +385,6 @@ export function MobilePanelSwitcher({
           </div>,
           document.body,
         )}
-      )}
     </div>
   );
 }
