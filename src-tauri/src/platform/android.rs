@@ -476,6 +476,34 @@ pub fn delete_android_media_store_item(
 }
 
 #[cfg(target_os = "android")]
+fn open_android_output_stream<'a>(
+    env: &mut JNIEnv<'a>,
+    resolver: &JObject<'a>,
+    uri: &JObject<'a>,
+) -> Result<JObject<'a>, String> {
+    let mut last_error = String::from("openOutputStream failed");
+    for attempt in 0..3 {
+        match env
+            .call_method(
+                resolver,
+                "openOutputStream",
+                "(Landroid/net/Uri;)Ljava/io/OutputStream;",
+                &[uri.into()],
+            )
+            .and_then(|value| value.l())
+        {
+            Ok(stream) if !stream.is_null() => return Ok(stream),
+            Ok(_) => last_error = "MediaStore returned a null stream".to_string(),
+            Err(err) => last_error = map_android_jni_error(env, err),
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+    }
+    Err(last_error)
+}
+
+#[cfg(target_os = "android")]
 pub fn save_bytes_to_android_media_store(
     file_name: &str,
     mime_type: &str,
@@ -526,23 +554,39 @@ pub fn save_bytes_to_android_media_store(
         ));
     }
 
-    let output_stream = env
-        .call_method(
-            &resolver,
-            "openOutputStream",
-            "(Landroid/net/Uri;)Ljava/io/OutputStream;",
-            &[(&item_uri).into()],
-        )
-        .and_then(|value| value.l())
-        .map_err(|e| map_android_jni_error(&mut env, e))?;
-
-    if output_stream.is_null() {
-        delete_android_media_store_item(&mut env, &resolver, &item_uri);
-        return Err(format!(
-            "Failed to open Android MediaStore output stream for {}",
-            file_name
-        ));
-    }
+    // The provider does not always surface a freshly inserted row at once, and a pending row can be
+    // refused outright: retry, then fall back to an insert without the pending flag.
+    let mut item_uri = item_uri;
+    let output_stream = match open_android_output_stream(&mut env, &resolver, &item_uri) {
+        Ok(stream) => stream,
+        Err(first_error) => {
+            delete_android_media_store_item(&mut env, &resolver, &item_uri);
+            let plain_values = env
+                .new_object("android/content/ContentValues", "()V", &[])
+                .map_err(|e| map_android_jni_error(&mut env, e))?;
+            put_android_content_value_string(&mut env, &plain_values, "_display_name", file_name)?;
+            put_android_content_value_string(&mut env, &plain_values, "mime_type", mime_type)?;
+            put_android_content_value_string(&mut env, &plain_values, "relative_path", relative_path)?;
+            let retry_uri = env
+                .call_method(
+                    &resolver,
+                    "insert",
+                    "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
+                    &[(&collection_uri).into(), (&plain_values).into()],
+                )
+                .and_then(|value| value.l())
+                .map_err(|e| map_android_jni_error(&mut env, e))?;
+            if retry_uri.is_null() {
+                return Err(format!(
+                    "Failed to create Android MediaStore item for {}: {}",
+                    file_name, first_error
+                ));
+            }
+            item_uri = retry_uri;
+            open_android_output_stream(&mut env, &resolver, &item_uri)
+                .map_err(|second| format!("openOutputStream: {} (retry: {})", first_error, second))?
+        }
+    };
 
     let write_result = (|| -> Result<(), String> {
         // One reusable array keeps the Java heap at a single chunk instead of one allocation per

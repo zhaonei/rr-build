@@ -100,11 +100,14 @@ pub fn save_image_with_metadata(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| "Missing Android export file name".to_string())?;
-        crate::platform::android::save_image_bytes_to_android_gallery(
-            file_name,
-            mime_type_for_extension(&extension),
-            &image_bytes,
-        )?;
+        // MediaStore's Images collection rejects formats it does not index (TIFF among them), so
+        // those go to Downloads, which accepts any mime type.
+        let mime = mime_type_for_extension(&extension);
+        if matches!(extension.as_str(), "tif" | "tiff") {
+            crate::platform::android::save_file_bytes_to_android_downloads(file_name, mime, &image_bytes)?;
+        } else {
+            crate::platform::android::save_image_bytes_to_android_gallery(file_name, mime, &image_bytes)?;
+        }
     }
 
     #[cfg(not(target_os = "android"))]
