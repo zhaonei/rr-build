@@ -94,6 +94,25 @@ pub fn clear_pending_android_exception(env: &mut JNIEnv<'_>) {
 
 #[cfg(target_os = "android")]
 pub fn map_android_jni_error(env: &mut JNIEnv<'_>, err: jni::errors::Error) -> String {
+    if env.exception_check().unwrap_or(false) {
+        if let Ok(throwable) = env.exception_occurred() {
+            let _ = env.exception_clear();
+            let detail = env
+                .call_method(&throwable, "toString", "()Ljava/lang/String;", &[])
+                .and_then(|value| value.l())
+                .ok()
+                .and_then(|text| {
+                    let java_str = JString::from(text);
+                    env.get_string(&java_str)
+                        .ok()
+                        .map(|value| value.to_string_lossy().into_owned())
+                });
+            let _ = env.delete_local_ref(throwable);
+            if let Some(detail) = detail {
+                return format!("Android JNI error: {} ({})", err, detail);
+            }
+        }
+    }
     clear_pending_android_exception(env);
     format!("Android JNI error: {}", err)
 }
@@ -469,6 +488,9 @@ pub fn save_bytes_to_android_media_store(
     let mut env = vm
         .attach_current_thread()
         .map_err(|e| format!("Failed to attach current thread to Android JVM: {}", e))?;
+    // A JNI call made earlier on this thread may leave an exception pending, and every later call
+    // then fails with a bare "Java exception was thrown" that hides the real cause.
+    clear_pending_android_exception(&mut env);
     let resolver = get_android_content_resolver(&mut env)?;
     let content_values = env
         .new_object("android/content/ContentValues", "()V", &[])
@@ -523,17 +545,40 @@ pub fn save_bytes_to_android_media_store(
     }
 
     let write_result = (|| -> Result<(), String> {
-        const WRITE_CHUNK_SIZE: usize = 4 * 1024 * 1024;
+        // One reusable array keeps the Java heap at a single chunk instead of one allocation per
+        // write; a large 16-bit export used to exceed it on the phone.
+        const WRITE_CHUNK_SIZE: usize = 512 * 1024;
+        let capacity = bytes.len().min(WRITE_CHUNK_SIZE).max(1);
+        let byte_array = env
+            .new_byte_array(capacity as i32)
+            .map_err(|e| map_android_jni_error(&mut env, e))?;
+        let mut region = vec![0i8; capacity];
         for chunk in bytes.chunks(WRITE_CHUNK_SIZE) {
-            let byte_array = env
-                .byte_array_from_slice(chunk)
+            if chunk.len() != capacity {
+                let exact = env
+                    .new_byte_array(chunk.len() as i32)
+                    .map_err(|e| map_android_jni_error(&mut env, e))?;
+                for (slot, value) in region.iter_mut().zip(chunk.iter()) {
+                    *slot = *value as i8;
+                }
+                env.set_byte_array_region(&exact, 0, &region[..chunk.len()])
+                    .map_err(|e| map_android_jni_error(&mut env, e))?;
+                let write_result = env
+                    .call_method(&output_stream, "write", "([B)V", &[(&exact).into()])
+                    .map_err(|e| map_android_jni_error(&mut env, e));
+                let _ = env.delete_local_ref(exact);
+                write_result?;
+                continue;
+            }
+            for (slot, value) in region.iter_mut().zip(chunk.iter()) {
+                *slot = *value as i8;
+            }
+            env.set_byte_array_region(&byte_array, 0, &region)
                 .map_err(|e| map_android_jni_error(&mut env, e))?;
-            let write_result = env
-                .call_method(&output_stream, "write", "([B)V", &[(&byte_array).into()])
-                .map_err(|e| map_android_jni_error(&mut env, e));
-            let _ = env.delete_local_ref(byte_array);
-            write_result?;
+            env.call_method(&output_stream, "write", "([B)V", &[(&byte_array).into()])
+                .map_err(|e| map_android_jni_error(&mut env, e))?;
         }
+        let _ = env.delete_local_ref(byte_array);
         env.call_method(&output_stream, "flush", "()V", &[])
             .map_err(|e| map_android_jni_error(&mut env, e))?;
         Ok(())

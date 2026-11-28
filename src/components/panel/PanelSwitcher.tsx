@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, LayoutGroup, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -302,6 +303,7 @@ export function MobilePanelSwitcher({
 
   const { t } = useTranslation();
   const [showMore, setShowMore] = useState(false);
+  const [moreAnchor, setMoreAnchor] = useState<{ bottom: number; right: number } | null>(null);
   const isVertical = placement === 'right';
   const isMoreActive = MORE_PANELS.includes(activePanel as Panel);
 
@@ -338,7 +340,14 @@ export function MobilePanelSwitcher({
     >
       {CORE_PANELS.map(renderButton)}
       <button
-        onClick={() => setShowMore((prev) => !prev)}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setMoreAnchor({
+            bottom: window.innerHeight - rect.top + 6,
+            right: Math.max(8, window.innerWidth - rect.right),
+          });
+          setShowMore((prev) => !prev);
+        }}
         aria-label="More"
         className={clsx(
           'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md transition-colors',
@@ -348,28 +357,34 @@ export function MobilePanelSwitcher({
         <MoreHorizontal size={18} />
       </button>
 
-      {showMore && (
-        <div className="absolute bottom-full right-1 z-40 mb-1 grid w-44 grid-cols-2 gap-1 rounded-lg border border-surface bg-bg-secondary p-1.5 shadow-xl">
-          {MORE_PANELS.map((id) => {
-            const Icon = PANEL_ICONS[id];
-            return (
-              <button
-                key={id}
-                onClick={() => {
-                  setShowMore(false);
-                  onPanelSelect(id);
-                }}
-                className={clsx(
-                  'flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md px-1 text-[10px]',
-                  activePanel === id ? 'bg-surface text-text-primary' : 'text-text-secondary active:bg-surface',
-                )}
-              >
-                <Icon size={18} />
-                <span className="truncate">{t(PANEL_TITLES[id])}</span>
-              </button>
-            );
-          })}
-        </div>
+      {showMore &&
+        createPortal(
+          <div
+            className="grid w-44 grid-cols-2 gap-1 rounded-lg border border-surface bg-bg-secondary p-1.5 shadow-xl"
+            style={{ position: 'fixed', bottom: moreAnchor?.bottom ?? 72, right: moreAnchor?.right ?? 8, zIndex: 9999 }}
+          >
+            {MORE_PANELS.map((id) => {
+              const Icon = PANEL_ICONS[id];
+              return (
+                <button
+                  key={id}
+                  onClick={() => {
+                    setShowMore(false);
+                    onPanelSelect(id);
+                  }}
+                  className={clsx(
+                    'flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md px-1 text-[10px]',
+                    activePanel === id ? 'bg-surface text-text-primary' : 'text-text-secondary active:bg-surface',
+                  )}
+                >
+                  <Icon size={18} />
+                  <span className="truncate">{t(PANEL_TITLES[id])}</span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
       )}
     </div>
   );
