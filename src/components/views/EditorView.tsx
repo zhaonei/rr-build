@@ -1,5 +1,6 @@
-import { type RefObject, type PointerEvent as ReactPointerEvent, useEffect, useState } from 'react';
+import { type RefObject, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { BarChart3, MoreHorizontal } from 'lucide-react';
+import MobileActionsPopover from '../panel/MobileActionsPopover';
 import { useShallow } from 'zustand/react/shallow';
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -129,6 +130,7 @@ export default function EditorView({
   );
 
   const [showActions, setShowActions] = useState(false);
+  const actionsAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [showHistogram, setShowHistogram] = useState(false);
 
   const { multiSelectedPaths, imageRatings, flag, isViewLoading } = useLibraryStore(
@@ -196,7 +198,11 @@ export default function EditorView({
   const drawerHeaderActions = (
     <div className="relative flex items-center gap-1">
       <button
-        onClick={() => setShowHistogram((prev) => !prev)}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          setShowHistogram((prev) => !prev);
+        }}
         aria-label="Histogram"
         className={clsx(
           'flex h-7 w-7 items-center justify-center rounded-md transition-colors',
@@ -206,7 +212,14 @@ export default function EditorView({
         <BarChart3 size={14} />
       </button>
       <button
-        onClick={() => setShowActions((prev) => !prev)}
+        ref={(node) => {
+          actionsAnchorRef.current = node;
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          setShowActions((prev) => !prev);
+        }}
         aria-label="Actions"
         className={clsx(
           'flex h-7 w-7 items-center justify-center rounded-md transition-colors',
@@ -216,9 +229,9 @@ export default function EditorView({
         <MoreHorizontal size={14} />
       </button>
       {showActions && (
-        <div className="absolute right-0 top-8 z-50 overflow-hidden rounded-full bg-bg-secondary shadow-xl">
+        <MobileActionsPopover anchor={actionsAnchorRef.current} onClose={() => setShowActions(false)}>
           {editorBottomBarComponent}
-        </div>
+        </MobileActionsPopover>
       )}
     </div>
   );

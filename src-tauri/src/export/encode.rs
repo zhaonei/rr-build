@@ -68,7 +68,11 @@ pub fn save_image_with_metadata(
     let mut image_bytes =
         encode_image_to_bytes(image, &extension, export_settings, tiff_metadata.as_ref())?;
 
-    if export_settings.keep_metadata {
+    // A 16-bit TIFF already carries its metadata from the encoder above; rewriting it would parse
+    // and rebuild a multi-hundred-megabyte file again and runs the phone out of memory.
+    let skip_rewrite = matches!(extension.as_str(), "tif" | "tiff")
+        && export_settings.tiff_bit_depth == crate::export::settings::TiffBitDepth::Sixteen;
+    if export_settings.keep_metadata && !skip_rewrite {
         export_metadata::write_image_with_metadata(
             &mut image_bytes,
             source_path_str,
