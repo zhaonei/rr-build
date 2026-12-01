@@ -197,8 +197,9 @@ fn load_from(dir: &Path) -> Result<Libav, String> {
 fn load_from_dirless() -> Result<Libav, String> {
     let mut libraries = Vec::new();
     for (name, major) in LIBRARIES {
-        let path = Path::new(&library_file(name, major));
-        let library = unsafe { open_library(path) }.map_err(|e| format!("{}: {}", name, e))?;
+        let file_name = library_file(name, major);
+        let library = unsafe { open_library(Path::new(&file_name)) }
+            .map_err(|e| format!("{}: {}", name, e))?;
         libraries.push(library);
     }
     assemble(libraries)
