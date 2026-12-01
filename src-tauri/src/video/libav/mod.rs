@@ -93,6 +93,10 @@ fn library_file(name: &str, major: u32) -> String {
         format!("{}-{}.dll", name, major)
     } else if cfg!(target_os = "macos") {
         format!("lib{}.{}.dylib", name, major)
+    } else if cfg!(target_os = "android") {
+        // Android packages the libraries in the APK under their plain names; the version lives in
+        // each library's soname, which is what the linker matches for the dependencies between them.
+        format!("lib{}.so", name)
     } else {
         format!("lib{}.so.{}", name, major)
     }
@@ -145,6 +149,18 @@ unsafe fn open_library(path: &Path) -> Result<libloading::Library, libloading::E
 }
 
 fn load() -> Option<Libav> {
+    #[cfg(target_os = "android")]
+    {
+        // The packaged libraries live in the app's native library directory, which the dynamic
+        // linker searches for bare names.
+        match load_from_dirless() {
+            Ok(libav) => {
+                log::info!("Loaded packaged FFmpeg for Android");
+                return Some(libav);
+            }
+            Err(err) => log::info!("No packaged FFmpeg: {}", err),
+        }
+    }
     for dir in search_dirs() {
         if !dir
             .join(library_file(LIBRARIES[0].0, LIBRARIES[0].1))
@@ -174,6 +190,21 @@ fn load_from(dir: &Path) -> Result<Libav, String> {
             .map_err(|e| format!("{}: {}", name, e))?;
         libraries.push(library);
     }
+    assemble(libraries)
+}
+
+#[cfg(target_os = "android")]
+fn load_from_dirless() -> Result<Libav, String> {
+    let mut libraries = Vec::new();
+    for (name, major) in LIBRARIES {
+        let path = Path::new(&library_file(name, major));
+        let library = unsafe { open_library(path) }.map_err(|e| format!("{}: {}", name, e))?;
+        libraries.push(library);
+    }
+    assemble(libraries)
+}
+
+fn assemble(libraries: Vec<libloading::Library>) -> Result<Libav, String> {
     let mut libraries = libraries.into_iter();
     let mut next = || libraries.next().expect("every FFmpeg library is loaded");
     let util = unsafe { AvUtil::from_library(next()) }.map_err(|e| e.to_string())?;

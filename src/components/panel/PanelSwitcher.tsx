@@ -345,11 +345,11 @@ export function MobilePanelSwitcher({
 }) {
   // The five entries a portrait edit actually needs; everything else lives behind the ellipsis
   // so the bar stays fixed and thumb-reachable instead of turning into a scrolling strip.
-  const CORE_PANELS = [Panel.Adjustments, Panel.Crop, Panel.Masks, Panel.Presets, Panel.Lut];
+  const CORE_PANELS = [Panel.Adjustments, Panel.Crop, Panel.Masks, Panel.Export, Panel.Lut];
   const MORE_PANELS = [
     Panel.Metadata,
     Panel.Ai,
-    Panel.Export,
+    Panel.Presets,
     Panel.FolderTree,
     Panel.Effects,
     Panel.Mixer,

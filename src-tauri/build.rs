@@ -369,6 +369,18 @@ fn main() {
             fs::copy(lib_path, jni_libs_dir.join(lib_path.file_name().unwrap())).unwrap();
         }
 
+        // FFmpeg shared libraries built by scripts/ffmpeg/android.sh: packaged next to the other
+        // native libraries so the runtime loader finds them by their soname.
+        let ffmpeg_dir = dest_dir.join("ffmpeg");
+        if ffmpeg_dir.is_dir() {
+            for entry in fs::read_dir(&ffmpeg_dir).unwrap().filter_map(Result::ok) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".so") {
+                    fs::copy(entry.path(), jni_libs_dir.join(&name)).unwrap();
+                }
+            }
+        }
+
         println!("cargo:rustc-env=ORT_LIB_PATH={}", dest_dir.display());
         println!("cargo:rustc-link-search=native={}", dest_dir.display());
     }

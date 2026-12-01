@@ -118,6 +118,23 @@ jobs:
           echo "${ANDROID_KEY_BASE64}" | base64 -d > "$RUNNER_TEMP/keystore.jks"
           echo "storeFile=$RUNNER_TEMP/keystore.jks" >> keystore.properties
 
+      - name: Cache FFmpeg for Android
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/libs/arm64-v8a/ffmpeg
+          key: ffmpeg-9.0.2-android26-lean-v1
+
+      - name: Build FFmpeg for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT=src-tauri/libs/arm64-v8a/ffmpeg
+          if [ -f "$OUT/libavcodec.so" ]; then
+            echo "FFmpeg already cached"
+            exit 0
+          fi
+          bash src-tauri/scripts/ffmpeg/android.sh "${{ steps.setup-ndk.outputs.ndk-path }}" "$OUT"
+
       - name: Use Maven mirrors (Maven Central rate-limits CI runners)
         run: |
           mkdir -p ~/.gradle
