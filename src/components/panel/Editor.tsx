@@ -208,6 +208,8 @@ interface EditorProps {
 }
 
 export default function Editor({
+  histogramOpen = false,
+  onToggleHistogram,
   wgpuBackgroundRef,
   onBackToLibrary,
   onContextMenu,

@@ -51,14 +51,14 @@ export const PANEL_ICONS: Record<Panel, LucideIcon> = {
 };
 
 const PANEL_TITLES: Record<Panel, ParseKeys> = {
-  [Panel.Metadata]: 'editor.switcher.tooltips.info',
-  [Panel.Adjustments]: 'editor.switcher.tooltips.adjust',
-  [Panel.Crop]: 'editor.switcher.tooltips.crop',
-  [Panel.Masks]: 'editor.switcher.tooltips.masks',
-  [Panel.Ai]: 'editor.switcher.tooltips.inpaint',
-  [Panel.Presets]: 'editor.switcher.tooltips.presets',
+  [Panel.Metadata]: 'editor.metadata.title',
+  [Panel.Adjustments]: 'editor.adjustments.title',
+  [Panel.Crop]: 'editor.crop.title',
+  [Panel.Masks]: 'editor.masks.maskingTitle',
+  [Panel.Ai]: 'editor.ai.inpaintingTitle',
+  [Panel.Presets]: 'editor.presets.title',
   [Panel.Lut]: 'adjustments.effects.lut',
-  [Panel.Export]: 'editor.switcher.tooltips.export',
+  [Panel.Export]: 'export.title',
   [Panel.FolderTree]: 'library.folders.sourcesTitle',
   [Panel.Tethering]: 'tethering.title',
   [Panel.Filmstrip]: 'editor.switcher.tooltips.filmstrip',
