@@ -118,6 +118,25 @@ jobs:
           echo "${ANDROID_KEY_BASE64}" | base64 -d > "$RUNNER_TEMP/keystore.jks"
           echo "storeFile=$RUNNER_TEMP/keystore.jks" >> keystore.properties
 
+      - name: Use Maven mirrors (Maven Central rate-limits CI runners)
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' \
+            "def mirrors = [" \
+            "  \"https://maven.aliyun.com/repository/public\"," \
+            "  \"https://maven.aliyun.com/repository/google\"," \
+            "  \"https://maven.aliyun.com/repository/gradle-plugin\"," \
+            "]" \
+            "settingsEvaluated { settings ->" \
+            "  settings.pluginManagement.repositories { mirrors.each { m -> maven { url m } } }" \
+            "  try { settings.dependencyResolutionManagement.repositories { mirrors.each { m -> maven { url m } } } } catch (ignored) {}" \
+            "}" \
+            "allprojects {" \
+            "  buildscript { repositories { mirrors.each { m -> maven { url m } } } }" \
+            "  repositories { mirrors.each { m -> maven { url m } } }" \
+            "}" \
+            > ~/.gradle/init.gradle
+
       - name: Build APK
         shell: bash
         env:
