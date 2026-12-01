@@ -1,11 +1,9 @@
-import { memo, useState, useRef, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { Fragment, memo, useState, useRef, useCallback, useEffect } from 'react';
 import { motion, LayoutGroup, AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { useDraggable, useDroppable, useDndMonitor } from '@dnd-kit/core';
 import {
-  MoreHorizontal,
   Palette,
   SlidersHorizontal,
   Info,
@@ -343,28 +341,24 @@ export function MobilePanelSwitcher({
   onPanelSelect: (id: Panel) => void;
   placement?: 'bottom' | 'right';
 }) {
-  // The five entries a portrait edit actually needs; everything else lives behind the ellipsis
-  // so the bar stays fixed and thumb-reachable instead of turning into a scrolling strip.
-  const CORE_PANELS = [Panel.Adjustments, Panel.Crop, Panel.Masks, Panel.Export, Panel.Lut];
-  const MORE_PANELS = [
-    Panel.Metadata,
-    Panel.Ai,
-    Panel.Presets,
-    Panel.FolderTree,
-    Panel.Effects,
-    Panel.Mixer,
-    Panel.Inspector,
-    Panel.MediaPool,
-    Panel.Captions,
-    Panel.Tethering,
-    Panel.Filmstrip,
+  // Every panel in one scrollable bar, grouped by what the work needs: tone, geometry, media,
+  // output, video and housekeeping. Nothing is hidden behind a menu, so nothing is ever unreachable.
+  const MODULE_GROUPS: Panel[][] = [
+    [Panel.Adjustments, Panel.Presets, Panel.Lut],
+    [Panel.Crop, Panel.Masks, Panel.Ai],
+    [Panel.FolderTree, Panel.Filmstrip, Panel.MediaPool],
+    [Panel.Export],
+    [Panel.Effects, Panel.Mixer, Panel.Inspector, Panel.Captions],
+    [Panel.Metadata, Panel.Tethering],
   ];
 
   const { t } = useTranslation();
-  const [showMore, setShowMore] = useState(false);
-  const [moreAnchor, setMoreAnchor] = useState<{ bottom: number; right: number } | null>(null);
   const isVertical = placement === 'right';
-  const isMoreActive = MORE_PANELS.includes(activePanel as Panel);
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [activePanel]);
 
   const renderButton = (id: Panel) => {
     const Icon = PANEL_ICONS[id];
@@ -372,13 +366,11 @@ export function MobilePanelSwitcher({
     return (
       <button
         key={id}
-        onClick={() => {
-          setShowMore(false);
-          onPanelSelect(id);
-        }}
+        ref={isActive ? activeRef : undefined}
+        onClick={() => onPanelSelect(id)}
         aria-label={t(PANEL_TITLES[id])}
         className={clsx(
-          'flex min-h-11 min-w-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-[11px] transition-colors',
+          'flex min-h-11 min-w-11 shrink-0 snap-start items-center gap-1 whitespace-nowrap rounded-md px-2.5 text-[11px] transition-colors',
           isActive ? 'bg-surface text-text-primary' : 'text-text-secondary active:bg-surface',
         )}
       >
@@ -391,59 +383,18 @@ export function MobilePanelSwitcher({
   return (
     <div
       className={clsx(
-        'relative flex shrink-0 items-center gap-1 px-1.5 py-1',
+        'flex shrink-0 items-center gap-1 px-1.5 py-1',
         isVertical
-          ? 'h-full flex-col overflow-y-auto border-l border-surface'
-          : 'w-full border-t border-surface',
+          ? 'h-full flex-col overflow-y-auto border-l border-surface custom-scrollbar'
+          : 'w-full overflow-x-auto border-t border-surface snap-x custom-scrollbar',
       )}
     >
-      {CORE_PANELS.map(renderButton)}
-      <button
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setMoreAnchor({
-            bottom: window.innerHeight - rect.top + 6,
-            right: Math.max(8, window.innerWidth - rect.right),
-          });
-          setShowMore((prev) => !prev);
-        }}
-        aria-label="More"
-        className={clsx(
-          'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md transition-colors',
-          isMoreActive || showMore ? 'bg-surface text-text-primary' : 'text-text-secondary active:bg-surface',
-        )}
-      >
-        <MoreHorizontal size={18} />
-      </button>
-
-      {showMore &&
-        createPortal(
-          <div
-            className="grid max-h-72 w-52 grid-cols-3 gap-1 overflow-y-auto rounded-lg border border-surface bg-bg-secondary p-1.5 shadow-xl custom-scrollbar"
-            style={{ position: 'fixed', bottom: moreAnchor?.bottom ?? 72, right: moreAnchor?.right ?? 8, zIndex: 9999 }}
-          >
-            {MORE_PANELS.map((id) => {
-              const Icon = PANEL_ICONS[id];
-              return (
-                <button
-                  key={id}
-                  onClick={() => {
-                    setShowMore(false);
-                    onPanelSelect(id);
-                  }}
-                  className={clsx(
-                    'flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md px-1 text-[10px]',
-                    activePanel === id ? 'bg-surface text-text-primary' : 'text-text-secondary active:bg-surface',
-                  )}
-                >
-                  <Icon size={18} />
-                  <span className="truncate">{t(PANEL_TITLES[id])}</span>
-                </button>
-              );
-            })}
-          </div>,
-          document.body,
-        )}
+      {MODULE_GROUPS.map((group, index) => (
+        <Fragment key={index}>
+          {index > 0 && <div className={clsx('shrink-0 bg-surface', isVertical ? 'h-px w-6' : 'h-6 w-px')} />}
+          {group.map(renderButton)}
+        </Fragment>
+      ))}
     </div>
   );
 }
