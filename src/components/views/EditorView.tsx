@@ -426,7 +426,7 @@ export default function EditorView({
       </button>
       {showActions && (
         <MobileActionsPopover anchor={actionsAnchorRef.current} onClose={() => setShowActions(false)}>
-          {editorBottomBarComponent}
+          <div className="w-[min(92vw,360px)]">{editorBottomBarComponent}</div>
         </MobileActionsPopover>
       )}
     </div>

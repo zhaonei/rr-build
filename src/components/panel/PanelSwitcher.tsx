@@ -346,7 +346,19 @@ export function MobilePanelSwitcher({
   // The five entries a portrait edit actually needs; everything else lives behind the ellipsis
   // so the bar stays fixed and thumb-reachable instead of turning into a scrolling strip.
   const CORE_PANELS = [Panel.Adjustments, Panel.Crop, Panel.Masks, Panel.Presets, Panel.Lut];
-  const MORE_PANELS = [Panel.Metadata, Panel.Ai, Panel.Export, Panel.FolderTree];
+  const MORE_PANELS = [
+    Panel.Metadata,
+    Panel.Ai,
+    Panel.Export,
+    Panel.FolderTree,
+    Panel.Effects,
+    Panel.Mixer,
+    Panel.Inspector,
+    Panel.MediaPool,
+    Panel.Captions,
+    Panel.Tethering,
+    Panel.Filmstrip,
+  ];
 
   const { t } = useTranslation();
   const [showMore, setShowMore] = useState(false);
@@ -407,7 +419,7 @@ export function MobilePanelSwitcher({
       {showMore &&
         createPortal(
           <div
-            className="grid w-44 grid-cols-2 gap-1 rounded-lg border border-surface bg-bg-secondary p-1.5 shadow-xl"
+            className="grid max-h-72 w-52 grid-cols-3 gap-1 overflow-y-auto rounded-lg border border-surface bg-bg-secondary p-1.5 shadow-xl custom-scrollbar"
             style={{ position: 'fixed', bottom: moreAnchor?.bottom ?? 72, right: moreAnchor?.right ?? 8, zIndex: 9999 }}
           >
             {MORE_PANELS.map((id) => {

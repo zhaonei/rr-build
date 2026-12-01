@@ -26,7 +26,7 @@ export default function MobileActionsPopover({ anchor, onClose, children }: Mobi
     : { position: 'fixed' as const, top: 96, right: 8 };
 
   return createPortal(
-    <div ref={ref} className="z-[9999] overflow-hidden rounded-full bg-bg-secondary shadow-2xl" style={style}>
+    <div ref={ref} className="z-[9999] overflow-hidden rounded-xl bg-bg-secondary shadow-2xl" style={style}>
       {children}
     </div>,
     document.body,
