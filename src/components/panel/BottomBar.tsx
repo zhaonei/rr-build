@@ -412,24 +412,11 @@ export default function BottomBar({
                     onToggle={(option) => handleToggleFlag(option)}
                     inactiveClassName="text-text-secondary hover:text-accent"
                     disabled={isRatingDisabled}
+                    showShortcuts
                   />
-                  <button
-                    className="ml-auto rounded-md px-2 py-1 text-[11px] text-text-secondary hover:bg-surface"
-                    onClick={() => setShowExtras(false)}
-                  >
-                    {t('ui.bottomBar.tooltips.copyPasteSettings')}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="h-5 w-px bg-surface"></div>
-
-          <div
-            className={clsx(
-              'flex items-center transition-all duration-300',
-              isFilterExpanded ? 'bg-surface rounded-md' : 'bg-transparent',
+                  <div className="h-5 w-px bg-surface" />
+                </OverflowItem>
+              </>
             )}
             <OverflowItem
               priority={PRIORITY.clipboard}
