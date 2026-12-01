@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import CollapsibleSection from '../../ui/CollapsibleSection';
 import AdjustmentSection from '../../adjustments/AdjustmentSection';
 import Resizer from '../../ui/Resizer';
+import PanelHeader from '../../ui/PanelHeader';
 import AdjustmentSectionsSubMenu from './AdjustmentSectionsSubMenu';
 import {
   ActiveTools,
@@ -18,7 +19,8 @@ import {
   toggleToolActive,
 } from '../../../utils/adjustments';
 import { useContextMenu } from '../../../context/ContextMenuContext';
-import { OPTION_SEPARATOR, Orientation } from '../../../types/ui';
+import { OPTION_SEPARATOR, Option, Orientation } from '../../../types/ui';
+import { sectionMenuOptions } from '../../../utils/sectionMenu';
 import Text from '../../ui/Text';
 import { TextVariants, TextColors, TextWeights } from '../../../types/typography';
 import { useShallow } from 'zustand/react/shallow';
@@ -28,6 +30,7 @@ import { getOpenImageDefaults } from '../../../utils/developDefaults';
 import { useUIStore } from '../../../store/useUIStore';
 import { buildAutoAdjustModeOptions, useEditorActions } from '../../../hooks/useEditorActions';
 import { useWaveformControls } from '../../../hooks/useWaveformControls';
+import { useShortcut } from '../../../hooks/useShortcuts';
 import type { ParseKeys } from 'i18next';
 
 const MOBILE_GROUP_ORDER = ['basic', 'color', 'curves', 'details', 'effects'];
@@ -44,6 +47,7 @@ function AdjustmentSectionContent(props: {
 
 export default function Controls({ mobileGrouped = false }: { mobileGrouped?: boolean }) {
   const { t } = useTranslation();
+  const analyticsShortcut = useShortcut('toggle_analytics');
   const { showContextMenu } = useContextMenu();
   const { isResizingWaveform, onToggleWaveform, setActiveWaveformChannel, handleWaveformResize } =
     useWaveformControls();
@@ -223,26 +227,14 @@ export default function Controls({ mobileGrouped = false }: { mobileGrouped?: bo
       }));
     };
 
-    const isPasteAllowed = copiedSectionAdjustments && copiedSectionAdjustments.section === sectionName;
     const translatedSection = t(`editor.adjustments.sections.${sectionName}` as ParseKeys);
-
-    const pasteLabel = copiedSectionAdjustments
-      ? t('editor.adjustments.actions.pasteLabel', { section: translatedSection })
-      : t('editor.adjustments.actions.pasteSettings');
-
-    const options: any = [
-      {
-        label: t('editor.adjustments.actions.copySectionSettings', { section: translatedSection }),
-        icon: Copy,
-        onClick: handleCopy,
-      },
-      { label: pasteLabel, icon: ClipboardPaste, onClick: handlePaste, disabled: !isPasteAllowed },
-      { type: OPTION_SEPARATOR },
-      {
-        label: t('editor.adjustments.actions.resetSectionSettings', { section: translatedSection }),
-        icon: RotateCcw,
-        onClick: handleReset,
-      },
+    const options: Array<Option> = [
+      ...sectionMenuOptions(t, translatedSection, {
+        copy: handleCopy,
+        paste: handlePaste,
+        canPaste: () => copiedSectionAdjustments?.section === sectionName,
+        reset: handleReset,
+      }),
       { type: OPTION_SEPARATOR },
       {
         label: t('editor.adjustments.actions.customizePanels'),
