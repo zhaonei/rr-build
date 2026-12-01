@@ -202,6 +202,12 @@ export default function EditorView({
   const panelsRef = useRef<HTMLDivElement>(null);
   const [gridHeight, setGridHeight] = useState(() => window.innerHeight);
 
+  const [showActions, setShowActions] = useState(false);
+  const [showHistogram, setShowHistogram] = useState(false);
+  const actionsAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const [drawerHeight, setDrawerHeight] = useState<number | null>(compactEditorPanelCollapsedHeight);
+  const [drawerMinHeight, setDrawerMinHeight] = useState(compactEditorPanelCollapsedHeight);
+
   useLayoutEffect(() => {
     const grid = gridRef.current;
     if (!besideViewer || !grid) return;
@@ -313,11 +319,6 @@ export default function EditorView({
   );
 
 
-  const [showActions, setShowActions] = useState(false);
-  const [showHistogram, setShowHistogram] = useState(false);
-  const actionsAnchorRef = useRef<HTMLButtonElement | null>(null);
-  const [drawerHeight, setDrawerHeight] = useState<number | null>(compactEditorPanelCollapsedHeight);
-  const [drawerMinHeight, setDrawerMinHeight] = useState(compactEditorPanelCollapsedHeight);
 
   // Panel heights follow the tool's content: a crop is short, grading is tall. Collapsed, the sheet
   // sits at the tool dock's height so the photo keeps the screen.
