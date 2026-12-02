@@ -1033,7 +1033,28 @@ function App() {
     setLayoutDragItem(null);
     setActiveImageDragItem(null);
     setActiveVideoDrag(null);
+    setDragGrab(null);
   };
+
+  // Touch pointers do not always deliver the drag-end that the mouse path relies on, which left the
+  // floating thumbnail following every later tap; drop it whenever a finger or cursor lifts.
+  useEffect(() => {
+    const clear = () => {
+      setActiveImageDragItem(null);
+      setActiveVideoDrag(null);
+      setDragGrab(null);
+    };
+    window.addEventListener('pointerup', clear, true);
+    window.addEventListener('pointercancel', clear, true);
+    // A long-press on an <img> makes the WebView drag the raw image around, which reads as a ghost.
+    const stopNativeDrag = (event: DragEvent) => event.preventDefault();
+    document.addEventListener('dragstart', stopNativeDrag, true);
+    return () => {
+      window.removeEventListener('pointerup', clear, true);
+      window.removeEventListener('pointercancel', clear, true);
+      document.removeEventListener('dragstart', stopNativeDrag, true);
+    };
+  }, []);
 
   const handleDragEnd = (e: any) => {
     resetDragState();
