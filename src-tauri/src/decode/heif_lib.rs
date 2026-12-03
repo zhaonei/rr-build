@@ -139,6 +139,25 @@ fn check(error: HeifError) -> Result<()> {
 }
 
 /// Decodes a HEIF container at its native bit depth (10 or 12 bit) into linear RGB.
+
+fn embedded_jpeg_mean(bytes: &[u8]) -> Option<f32> {
+    let start = bytes.windows(2).position(|pair| pair == [0xFF, 0xD8])?;
+    let end = bytes[start..]
+        .windows(2)
+        .position(|pair| pair == [0xFF, 0xD9])?;
+    let image = image::load_from_memory(&bytes[start..start + end + 2]).ok()?;
+    let rgb = image.to_rgb8();
+    let mut sum = 0f64;
+    let mut count = 0f64;
+    for pixel in rgb.pixels() {
+        for channel in pixel.0.iter() {
+            sum += *channel as f64 / 255.0;
+            count += 1.0;
+        }
+    }
+    (count > 0.0).then(|| (sum / count) as f32)
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
     let lib = heif().ok_or_else(|| anyhow!("{}", unavailable_reason()))?;
     unsafe {
@@ -239,6 +258,9 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                 if let Ok(ref rgb) = outcome {
                     let (w, h) = rgb.dimensions();
                     let mut max_roundtrip = 0f32;
+                    let mut sum = 0f64;
+                    let mut count = 0f64;
+                    let mut peak = 0f32;
                     for pixel in rgb.pixels().step_by(4093).take(4096) {
                         for value in pixel.0[..3].iter() {
                             let encoded = *value;
@@ -246,15 +268,28 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                                 crate::render::color_space::srgb_decode(encoded),
                             );
                             max_roundtrip = max_roundtrip.max((back - encoded).abs());
+                            sum += encoded as f64;
+                            count += 1.0;
+                            peak = peak.max(encoded);
                         }
                     }
+                    let reference = embedded_jpeg_mean(bytes);
+                    let mean = if count > 0.0 { (sum / count) as f32 } else { 0.0 };
                     let note = format!(
-                        "HEIF {}x{}, {} bit samples, ceiling {}, transfer-check max delta {:.6}",
+                        "HEIF {}x{}, {} bit, ceiling {}, delta {:.6}, mean {:.3}, peak {:.3}{}",
                         w,
                         h,
                         bits,
                         ceiling_seen.get(),
-                        max_roundtrip
+                        max_roundtrip,
+                        mean,
+                        peak,
+                        match reference {
+                            Some(m) if m > 0.001 =>
+                                format!(", cam mean {:.3}, ratio {:.2}", m, mean / m),
+                            Some(m) => format!(", cam mean {:.3}", m),
+                            None => String::new(),
+                        }
                     );
                     log::info!("{}", note);
                     *LAST_REPORT.lock().unwrap_or_else(|e| e.into_inner()) = note;
