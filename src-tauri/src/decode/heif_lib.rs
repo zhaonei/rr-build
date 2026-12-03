@@ -203,11 +203,12 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                     let mut data = vec![0f32; row_len * height as usize];
                     // A 26 MP frame is 78 M samples: converting rows in parallel keeps the load
                     // from stalling the UI thread for seconds.
+                    let plane_base = plane as usize;
                     data.par_chunks_mut(row_len)
                         .enumerate()
                         .for_each(|(row, out)| {
                             let line = std::slice::from_raw_parts(
-                                plane.add(row * stride),
+                                (plane_base + row * stride) as *const u8,
                                 row_len * 2,
                             );
                             for (pixel, target) in line.chunks_exact(6).zip(out.chunks_exact_mut(3)) {
