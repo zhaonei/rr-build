@@ -598,14 +598,21 @@ fn decode_pixels(bytes: &[u8], _container: &Container) -> Result<Rgb32FImage> {
     // The bundled libheif keeps the 10/12-bit samples; the system decoder can only give back 8-bit
     // pixels, so it is only the fallback for when the libraries are missing.
     let libheif_error = match crate::decode::heif_lib::decode(bytes) {
-        Ok(decoded) => {
-            let (width, height) = decoded.dimensions();
-            let data: Vec<f32> = decoded
-                .pixels()
-                .flat_map(|pixel| pixel.0[..3].iter().map(|value| srgb_decode(*value)))
-                .collect();
-            return Rgb32FImage::from_raw(width, height, data)
-                .ok_or_else(|| anyhow!("Invalid HEIF image size"));
+        Ok(mut decoded) => {
+            // The decoded samples are in the file's own transfer function. When the container
+            // declares HLG or PQ the pipeline converts them later, so they must stay encoded;
+            // otherwise they are brought into the linear working space here.
+            let hdr_encoded = matches!(
+                container.color(),
+                ContainerColor::Cicp { transfer: Some(_), .. }
+            );
+            if !hdr_encoded {
+                use rayon::prelude::*;
+                decoded.as_mut().par_iter_mut().for_each(|value| {
+                    *value = srgb_decode(*value);
+                });
+            }
+            return Ok(decoded);
         }
         Err(err) => err.to_string(),
     };

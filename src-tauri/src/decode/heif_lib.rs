@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use anyhow::{anyhow, Result};
 use image::Rgb32FImage;
+use rayon::prelude::*;
 
 #[repr(C)]
 struct HeifError {
@@ -168,19 +169,27 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                     Err(anyhow!("libheif produced an empty image"))
                 } else {
                     let scale = 1.0 / ((1u32 << bits as u32) as f32 - 1.0);
-                    let mut data = Vec::with_capacity(width as usize * height as usize * 3);
-                    for row in 0..height as usize {
-                        let line = std::slice::from_raw_parts(
-                            plane.add(row * stride),
-                            width as usize * 3 * 2,
-                        );
-                        for pixel in line.chunks_exact(6) {
-                            for channel in 0..3 {
-                                let raw = u16::from_le_bytes([pixel[channel * 2], pixel[channel * 2 + 1]]);
-                                data.push(raw as f32 * scale);
+                    let row_len = width as usize * 3;
+                    let mut data = vec![0f32; row_len * height as usize];
+                    // A 26 MP frame is 78 M samples: converting rows in parallel keeps the load
+                    // from stalling the UI thread for seconds.
+                    data.par_chunks_mut(row_len)
+                        .enumerate()
+                        .for_each(|(row, out)| {
+                            let line = std::slice::from_raw_parts(
+                                plane.add(row * stride),
+                                row_len * 2,
+                            );
+                            for (pixel, target) in line.chunks_exact(6).zip(out.chunks_exact_mut(3)) {
+                                for channel in 0..3 {
+                                    let raw = u16::from_le_bytes([
+                                        pixel[channel * 2],
+                                        pixel[channel * 2 + 1],
+                                    ]);
+                                    target[channel] = raw as f32 * scale;
+                                }
                             }
-                        }
-                    }
+                        });
                     Rgb32FImage::from_raw(width, height, data)
                         .ok_or_else(|| anyhow!("invalid HEIF image size"))
                 };
