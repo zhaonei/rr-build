@@ -152,6 +152,11 @@ jobs:
           fi
           bash src-tauri/scripts/ffmpeg/heif-android.sh "${{ steps.setup-ndk.outputs.ndk-path }}" "$OUT"
 
+      - name: List bundled native libraries
+        run: |
+          echo "ffmpeg:"; ls -la src-tauri/libs/arm64-v8a/ffmpeg 2>/dev/null || echo "missing"
+          echo "heif:";   ls -la src-tauri/libs/arm64-v8a/heif   2>/dev/null || echo "missing"
+
       - name: Use Maven mirrors (Maven Central rate-limits CI runners)
         run: |
           mkdir -p ~/.gradle

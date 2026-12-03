@@ -378,7 +378,7 @@ fn main() {
             }
             for entry in fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.ends_with(".so") {
+                if name.contains(".so") {
                     fs::copy(entry.path(), jni_libs_dir.join(&name)).unwrap();
                 }
             }

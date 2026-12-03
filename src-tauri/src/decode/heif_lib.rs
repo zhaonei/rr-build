@@ -52,10 +52,30 @@ struct Heif {
 }
 
 static HEIF: OnceLock<Option<Heif>> = OnceLock::new();
+static LOAD_ERROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn open(name: &str) -> Option<libloading::Library> {
+    // Loaded globally so that a library's DT_NEEDED entries can be satisfied by an already loaded
+    // one: the shared objects are packaged under their plain names, while their sonames keep the
+    // version suffix.
+    unsafe { libloading::os::unix::Library::open(Some(name), libloading::os::unix::RTLD_NOW | libloading::os::unix::RTLD_GLOBAL) }
+        .ok()
+        .map(Into::into)
+}
+
+fn open_any(names: &[&str]) -> Option<libloading::Library> {
+    names.iter().find_map(|name| open(name))
+}
 
 fn load() -> Option<Heif> {
-    let heif = unsafe { libloading::Library::new("libheif.so") }.ok()?;
-    let de265 = unsafe { libloading::Library::new("libde265.so") }.ok();
+    // libheif links against libde265; preloading it by hand registers its soname so the HEVC
+    // decoder dependency resolves inside the APK's library directory.
+    let de265 = open_any(&["libde265.so", "libde265.so.0", "libde265.1.so"]);
+    let Some(heif) = open_any(&["libheif.so", "libheif.so.1"]) else {
+        *LOAD_ERROR.lock().unwrap_or_else(|e| e.into_inner()) =
+            "libheif.so could not be loaded".to_string();
+        return None;
+    };
     unsafe {
         Some(Heif {
             context_alloc: *heif.get(b"heif_context_alloc\0").ok()?,
@@ -75,12 +95,22 @@ fn load() -> Option<Heif> {
     }
 }
 
+
 fn heif() -> Option<&'static Heif> {
     HEIF.get_or_init(load).as_ref()
 }
 
 pub fn available() -> bool {
     heif().is_some()
+}
+
+pub fn unavailable_reason() -> String {
+    let message = LOAD_ERROR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if message.is_empty() {
+        "the bundled libheif is missing".to_string()
+    } else {
+        message
+    }
 }
 
 fn check(error: HeifError) -> Result<()> {
@@ -99,7 +129,7 @@ fn check(error: HeifError) -> Result<()> {
 
 /// Decodes a HEIF container at its native bit depth (10 or 12 bit) into linear RGB.
 pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
-    let lib = heif().ok_or_else(|| anyhow!("libheif is not available"))?;
+    let lib = heif().ok_or_else(|| anyhow!("{}", unavailable_reason()))?;
     unsafe {
         let context = (lib.context_alloc)();
         if context.is_null() {

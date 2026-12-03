@@ -71,7 +71,14 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<any>) {
 
       const loadFullImageData = async () => {
         try {
-          const loadImageResult: any = await loadImage(selectedImage.path);
+          // A decoder that never returns would leave the editor spinning forever; fail the load
+          // instead so the user sees an error and can move on.
+          const loadImageResult: any = await Promise.race([
+            loadImage(selectedImage.path),
+            new Promise((_, reject) =>
+              setTimeout(() => reject(new Error('Timed out while decoding this file')), 120_000),
+            ),
+          ]);
           if (!isEffectActive) return;
 
           const { width, height } = loadImageResult;
