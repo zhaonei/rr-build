@@ -174,6 +174,7 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                 let height = (lib.image_height)(image, CHANNEL_INTERLEAVED).max(0) as u32;
                 let bits = (lib.bits_per_pixel_range)(image, CHANNEL_INTERLEAVED).clamp(1, 16) as f32;
                 let mut stride: usize = 0;
+                let ceiling_seen = std::cell::Cell::new(0u32);
                 let plane = (lib.plane_readonly)(image, CHANNEL_INTERLEAVED, &mut stride);
                 let outcome = if plane.is_null() || width == 0 || height == 0 {
                     Err(anyhow!("libheif produced an empty image"))
@@ -209,7 +210,7 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                         reported
                     };
                     let scale = 1.0 / ceiling as f32;
-                    let ceiling_note = ceiling;
+                    ceiling_seen.set(ceiling);
                     let row_len = width as usize * 3;
                     let mut data = vec![0f32; row_len * height as usize];
                     // A 26 MP frame is 78 M samples: converting rows in parallel keeps the load
@@ -249,7 +250,11 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                     }
                     let note = format!(
                         "HEIF {}x{}, {} bit samples, ceiling {}, transfer-check max delta {:.6}",
-                        w, h, bits, ceiling_note, max_roundtrip
+                        w,
+                        h,
+                        bits,
+                        ceiling_seen.get(),
+                        max_roundtrip
                     );
                     log::info!("{}", note);
                     *LAST_REPORT.lock().unwrap_or_else(|e| e.into_inner()) = note;
