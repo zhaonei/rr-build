@@ -101,6 +101,10 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<any>) {
             }
             return state;
           });
+          if (loadImageResult?.decode_report) {
+            console.info(loadImageResult.decode_report);
+            toast.info(loadImageResult.decode_report);
+          }
           notifyEmbeddedPreview(loadImageResult);
         } catch (err) {
           if (isEffectActive) {

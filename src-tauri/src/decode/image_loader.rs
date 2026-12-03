@@ -58,6 +58,9 @@ pub struct LoadImageResult {
     pub is_raw: bool,
     pub as_shot_white_balance: WhiteBalance,
     pub is_embedded_preview: bool,
+    /// Set for HEIF sources on Android: resolution, sample depth, the ceiling the samples were
+    /// normalised with, and how far the transfer round trip drifts.
+    pub decode_report: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1767,5 +1770,13 @@ pub async fn load_image(
         is_raw,
         as_shot_white_balance: as_shot.white_balance,
         is_embedded_preview: is_embedded_preview(&source_path_str),
+        decode_report: if matches!(
+            source_path_str.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str(),
+            "heic" | "heif" | "hif"
+        ) {
+            crate::decode::heif_lib::take_last_report()
+        } else {
+            None
+        },
     })
 }

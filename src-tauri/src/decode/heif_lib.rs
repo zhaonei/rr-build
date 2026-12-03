@@ -54,6 +54,16 @@ struct Heif {
 
 static HEIF: OnceLock<Option<Heif>> = OnceLock::new();
 static LOAD_ERROR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static LAST_REPORT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn take_last_report() -> Option<String> {
+    let mut report = LAST_REPORT.lock().unwrap_or_else(|e| e.into_inner());
+    if report.is_empty() {
+        None
+    } else {
+        Some(std::mem::take(&mut *report))
+    }
+}
 
 fn open(name: &str) -> Option<libloading::Library> {
     // Loaded globally so that a library's DT_NEEDED entries can be satisfied by an already loaded
@@ -199,6 +209,7 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                         reported
                     };
                     let scale = 1.0 / ceiling as f32;
+                    let ceiling_note = ceiling;
                     let row_len = width as usize * 3;
                     let mut data = vec![0f32; row_len * height as usize];
                     // A 26 MP frame is 78 M samples: converting rows in parallel keeps the load
@@ -224,6 +235,25 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                     Rgb32FImage::from_raw(width, height, data)
                         .ok_or_else(|| anyhow!("invalid HEIF image size"))
                 };
+                if let Ok(ref rgb) = outcome {
+                    let (w, h) = rgb.dimensions();
+                    let mut max_roundtrip = 0f32;
+                    for pixel in rgb.pixels().step_by(4093).take(4096) {
+                        for value in pixel.0[..3].iter() {
+                            let encoded = *value;
+                            let back = crate::render::color_space::srgb_encode(
+                                crate::render::color_space::srgb_decode(encoded),
+                            );
+                            max_roundtrip = max_roundtrip.max((back - encoded).abs());
+                        }
+                    }
+                    let note = format!(
+                        "HEIF {}x{}, {} bit samples, ceiling {}, transfer-check max delta {:.6}",
+                        w, h, bits, ceiling_note, max_roundtrip
+                    );
+                    log::info!("{}", note);
+                    *LAST_REPORT.lock().unwrap_or_else(|e| e.into_inner()) = note;
+                }
                 (lib.image_release)(image);
                 outcome
             })();
