@@ -371,9 +371,12 @@ fn main() {
 
         // FFmpeg shared libraries built by scripts/ffmpeg/android.sh: packaged next to the other
         // native libraries so the runtime loader finds them by their soname.
-        let ffmpeg_dir = dest_dir.join("ffmpeg");
-        if ffmpeg_dir.is_dir() {
-            for entry in fs::read_dir(&ffmpeg_dir).unwrap().filter_map(Result::ok) {
+        for media_dir in ["ffmpeg", "heif"] {
+            let dir = dest_dir.join(media_dir);
+            if !dir.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if name.ends_with(".so") {
                     fs::copy(entry.path(), jni_libs_dir.join(&name)).unwrap();

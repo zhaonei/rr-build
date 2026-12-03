@@ -8,6 +8,7 @@ pub mod formats;
 pub mod gpu_fallback;
 pub mod hdr_source;
 pub mod heic;
+pub mod heif_lib;
 pub mod hot_pixels;
 pub mod image_loader;
 pub mod image_preload;
