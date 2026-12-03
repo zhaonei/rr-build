@@ -139,7 +139,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: src-tauri/libs/arm64-v8a/heif
-          key: heif-1.23.7-de265-1.1.3-android26-v2
+          key: heif-1.23.7-de265-1.1.3-android26-v3
 
       - name: Build libheif for Android
         shell: bash
