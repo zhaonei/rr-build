@@ -405,10 +405,15 @@ fn apple_gain_map(bytes: &[u8], container: &Container) -> Option<GainMap> {
 pub fn decode(bytes: &[u8]) -> Result<HeifImage> {
     let container = read_container(bytes).unwrap_or_default();
     let rgb = decode_pixels(bytes, &container)?;
-    Ok(HeifImage {
-        rgb,
-        color: container.color(),
-    })
+    #[cfg(target_os = "android")]
+    let color = ContainerColor::Cicp {
+        // Android decoding hands back linear sRGB, so downstream must not convert it again.
+        primaries: ColorPrimaries::BT709,
+        transfer: None,
+    };
+    #[cfg(not(target_os = "android"))]
+    let color = container.color();
+    Ok(HeifImage { rgb, color })
 }
 
 #[cfg(target_os = "windows")]
@@ -593,24 +598,80 @@ fn decode_gain_map_pixels(bytes: &[u8], _container: &Container, _item: u16) -> R
     core_image_decode(bytes, true)
 }
 
+
+#[cfg(target_os = "android")]
+fn pq_to_linear(value: f32) -> f32 {
+    const M1: f32 = 0.159_301_76;
+    const M2: f32 = 78.843_75;
+    const C1: f32 = 0.835_937_5;
+    const C2: f32 = 18.851_563;
+    const C3: f32 = 18.687_5;
+    let v = value.clamp(0.0, 1.0).powf(1.0 / M2);
+    let numerator = (v - C1).max(0.0);
+    let denominator = (C2 - C3 * v).max(1e-6);
+    (numerator / denominator).powf(1.0 / M1)
+}
+
+#[cfg(target_os = "android")]
+fn hlg_to_linear(value: f32) -> f32 {
+    const A: f32 = 0.178_832_77;
+    const B: f32 = 0.284_668_92;
+    const C: f32 = 0.559_910_73;
+    let v = value.clamp(0.0, 1.0);
+    if v <= 0.5 {
+        v * v / 3.0
+    } else {
+        (((v - C) / A).exp() + B) / 12.0
+    }
+}
+
+/// BT.2020 primaries to BT.709, then a filmic shoulder so highlights stay in range.
+#[cfg(target_os = "android")]
+fn hdr_to_sdr(rgb: &mut image::Rgb32FImage, pq: bool) {
+    use rayon::prelude::*;
+    let tone = |value: f32| {
+        let x = value.max(0.0);
+        let mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+        mapped.clamp(0.0, 1.0)
+    };
+    rgb.as_mut().par_chunks_mut(3).for_each(|pixel| {
+        let r = if pq { pq_to_linear(pixel[0]) } else { hlg_to_linear(pixel[0]) };
+        let g = if pq { pq_to_linear(pixel[1]) } else { hlg_to_linear(pixel[1]) };
+        let b = if pq { pq_to_linear(pixel[2]) } else { hlg_to_linear(pixel[2]) };
+        let (r709, g709, b709) = (
+            1.660_491 * r - 0.587_641 * g - 0.072_849 * b,
+            -0.124_550 * r + 1.132_900 * g - 0.008_350 * b,
+            -0.018_150 * r - 0.100_579 * g + 1.118_730 * b,
+        );
+        pixel[0] = tone(r709);
+        pixel[1] = tone(g709);
+        pixel[2] = tone(b709);
+    });
+}
+
 #[cfg(target_os = "android")]
 fn decode_pixels(bytes: &[u8], _container: &Container) -> Result<Rgb32FImage> {
     // The bundled libheif keeps the 10/12-bit samples; the system decoder can only give back 8-bit
     // pixels, so it is only the fallback for when the libraries are missing.
     let libheif_error = match crate::decode::heif_lib::decode(bytes) {
         Ok(mut decoded) => {
-            // The decoded samples are in the file's own transfer function. When the container
-            // declares HLG or PQ the pipeline converts them later, so they must stay encoded;
-            // otherwise they are brought into the linear working space here.
-            let hdr_encoded = matches!(
-                container.color(),
-                ContainerColor::Cicp { transfer: Some(_), .. }
-            );
-            if !hdr_encoded {
-                use rayon::prelude::*;
-                decoded.as_mut().par_iter_mut().for_each(|value| {
-                    *value = srgb_decode(*value);
-                });
+            // HDR masters are mapped to SDR here rather than handled further down the pipeline:
+            // the result is already linear sRGB, which is what the rest of the app works in.
+            match container.color() {
+                ContainerColor::Cicp {
+                    transfer: Some(HdrTransfer::Pq),
+                    ..
+                } => hdr_to_sdr(&mut decoded, true),
+                ContainerColor::Cicp {
+                    transfer: Some(HdrTransfer::Hlg),
+                    ..
+                } => hdr_to_sdr(&mut decoded, false),
+                _ => {
+                    use rayon::prelude::*;
+                    decoded.as_mut().par_iter_mut().for_each(|value| {
+                        *value = srgb_decode(*value);
+                    });
+                }
             }
             return Ok(decoded);
         }

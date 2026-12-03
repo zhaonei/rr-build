@@ -168,7 +168,37 @@ pub fn decode(bytes: &[u8]) -> Result<Rgb32FImage> {
                 let outcome = if plane.is_null() || width == 0 || height == 0 {
                     Err(anyhow!("libheif produced an empty image"))
                 } else {
-                    let scale = 1.0 / ((1u32 << bits as u32) as f32 - 1.0);
+                    // libheif reports the sample range of the channel, but some builds hand back
+                    // full 16-bit containers whose values still top out at the source bit depth.
+                    // Trusting the reported depth then divides by 65535 and the frame arrives far
+                    // too dark, so the actual peak decides the ceiling.
+                    let reported = (1u32 << bits as u32) - 1;
+                    let mut peak: u32 = 0;
+                    for row in (0..height as usize).step_by(16) {
+                        let line = std::slice::from_raw_parts(
+                            plane.add(row * stride),
+                            width as usize * 3 * 2,
+                        );
+                        for pixel in line.chunks_exact(6).step_by(7) {
+                            for channel in 0..3 {
+                                let raw = u16::from_le_bytes([
+                                    pixel[channel * 2],
+                                    pixel[channel * 2 + 1],
+                                ]);
+                                peak = peak.max(raw as u32);
+                            }
+                        }
+                    }
+                    let ceiling = if peak == 0 {
+                        reported
+                    } else if peak <= 1023 {
+                        1023
+                    } else if peak <= 4095 && reported >= 4095 {
+                        4095
+                    } else {
+                        reported
+                    };
+                    let scale = 1.0 / ceiling as f32;
                     let row_len = width as usize * 3;
                     let mut data = vec![0f32; row_len * height as usize];
                     // A 26 MP frame is 78 M samples: converting rows in parallel keeps the load
