@@ -650,7 +650,7 @@ fn hdr_to_sdr(rgb: &mut image::Rgb32FImage, pq: bool) {
 }
 
 #[cfg(target_os = "android")]
-fn decode_pixels(bytes: &[u8], _container: &Container) -> Result<Rgb32FImage> {
+fn decode_pixels(bytes: &[u8], container: &Container) -> Result<Rgb32FImage> {
     // The bundled libheif keeps the 10/12-bit samples; the system decoder can only give back 8-bit
     // pixels, so it is only the fallback for when the libraries are missing.
     let libheif_error = match crate::decode::heif_lib::decode(bytes) {
