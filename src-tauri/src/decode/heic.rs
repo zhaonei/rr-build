@@ -593,14 +593,29 @@ fn decode_gain_map_pixels(bytes: &[u8], _container: &Container, _item: u16) -> R
     core_image_decode(bytes, true)
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "android")]
+fn decode_pixels(bytes: &[u8], _container: &Container) -> Result<Rgb32FImage> {
+    let (width, height, rgba) = crate::platform::android::decode_heif_bitmap(bytes)
+        .map_err(|err| anyhow!(err))?;
+    let data: Vec<f32> = rgba
+        .chunks_exact(3)
+        .flat_map(|channels| {
+            channels
+                .iter()
+                .map(|value| srgb_decode(*value as f32 / 255.0))
+        })
+        .collect();
+    Rgb32FImage::from_raw(width, height, data).ok_or_else(|| anyhow!("Invalid HEIF image size"))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
 fn decode_pixels(_bytes: &[u8], _container: &Container) -> Result<Rgb32FImage> {
     Err(anyhow!(
-        "HEIC files can only be opened with the decoder built into Windows or macOS"
+        "HEIC files can only be opened with the decoder built into the operating system"
     ))
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
 fn decode_gain_map_pixels(
     _bytes: &[u8],
     _container: &Container,

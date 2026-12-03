@@ -503,6 +503,88 @@ fn open_android_output_stream<'a>(
     Err(last_error)
 }
 
+
+#[cfg(target_os = "android")]
+pub fn decode_heif_bitmap(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let vm = unsafe { JavaVM::from_raw(android_context().vm().cast()) }
+        .map_err(|e| format!("Failed to access Android JVM: {}", e))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|e| format!("Failed to attach current thread to Android JVM: {}", e))?;
+    clear_pending_android_exception(&mut env);
+
+    let byte_array = env
+        .byte_array_from_slice(bytes)
+        .map_err(|e| map_android_jni_error(&mut env, e))?;
+    let bitmap = env
+        .call_static_method(
+            "android/graphics/BitmapFactory",
+            "decodeByteArray",
+            "([BII)Landroid/graphics/Bitmap;",
+            &[
+                (&byte_array).into(),
+                JValue::Int(0),
+                JValue::Int(i32::try_from(bytes.len()).map_err(|_| "Image is too large".to_string())?),
+            ],
+        )
+        .and_then(|value| value.l())
+        .map_err(|e| map_android_jni_error(&mut env, e))?;
+    let _ = env.delete_local_ref(byte_array);
+
+    if bitmap.is_null() {
+        clear_pending_android_exception(&mut env);
+        return Err("Android could not decode this HEIF file".to_string());
+    }
+
+    let width = env
+        .call_method(&bitmap, "getWidth", "()I", &[])
+        .and_then(|value| value.i())
+        .map_err(|e| map_android_jni_error(&mut env, e))?;
+    let height = env
+        .call_method(&bitmap, "getHeight", "()I", &[])
+        .and_then(|value| value.i())
+        .map_err(|e| map_android_jni_error(&mut env, e))?;
+    if width <= 0 || height <= 0 {
+        let _ = env.delete_local_ref(bitmap);
+        return Err("HEIF image has an empty size".to_string());
+    }
+
+    let count = (width as usize) * (height as usize);
+    let pixels = env
+        .new_int_array(count as i32)
+        .map_err(|e| map_android_jni_error(&mut env, e))?;
+    env.call_method(
+        &bitmap,
+        "getPixels",
+        "([IIIIIII)V",
+        &[
+            (&pixels).into(),
+            JValue::Int(0),
+            JValue::Int(width),
+            JValue::Int(0),
+            JValue::Int(0),
+            JValue::Int(width),
+            JValue::Int(height),
+        ],
+    )
+    .map_err(|e| map_android_jni_error(&mut env, e))?;
+    let _ = env.delete_local_ref(bitmap);
+
+    let mut argb = vec![0i32; count];
+    env.get_int_array_region(&pixels, 0, &mut argb)
+        .map_err(|e| map_android_jni_error(&mut env, e))?;
+    let _ = env.delete_local_ref(pixels);
+
+    let mut rgba = Vec::with_capacity(count * 3);
+    for value in argb {
+        let pixel = value as u32;
+        rgba.push(((pixel >> 16) & 0xff) as u8);
+        rgba.push(((pixel >> 8) & 0xff) as u8);
+        rgba.push((pixel & 0xff) as u8);
+    }
+    Ok((width as u32, height as u32, rgba))
+}
+
 #[cfg(target_os = "android")]
 pub fn save_bytes_to_android_media_store(
     file_name: &str,

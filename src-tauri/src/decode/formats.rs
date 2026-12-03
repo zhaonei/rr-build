@@ -80,7 +80,9 @@ pub const NON_RAW_EXTENSIONS: &[&str] = &[
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub const OS_DECODED_EXTENSIONS: &[&str] = &["heic", "heif", "hif"];
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "android")]
+pub const OS_DECODED_EXTENSIONS: &[&str] = &["heic", "heif", "hif"];
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
 pub const OS_DECODED_EXTENSIONS: &[&str] = &[];
 
 pub const VIDEO_EXTENSIONS: &[&str] = &[
