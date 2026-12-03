@@ -623,7 +623,7 @@ fn decode_pixels(_bytes: &[u8], _container: &Container) -> Result<Rgb32FImage> {
     ))
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn decode_gain_map_pixels(
     _bytes: &[u8],
     _container: &Container,
