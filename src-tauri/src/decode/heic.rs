@@ -1,6 +1,6 @@
 use crate::decode::avif::{ContainerColor, gain_map_params, has_ftyp_brand, is_avif};
 use crate::decode::hdr_source::{GainMap, GainMapParams, HdrTransfer};
-use crate::render::color_space::srgb_decode;
+use crate::render::color_space::{srgb_decode, srgb_encode};
 use crate::render::hdr::REFERENCE_WHITE_NITS;
 use anyhow::{Result, anyhow};
 use image::Rgb32FImage;
@@ -632,7 +632,7 @@ fn hdr_to_sdr(rgb: &mut image::Rgb32FImage, pq: bool) {
     let tone = |value: f32| {
         let x = value.max(0.0);
         let mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-        mapped.clamp(0.0, 1.0)
+        srgb_encode(mapped.clamp(0.0, 1.0))
     };
     rgb.as_mut().par_chunks_mut(3).for_each(|pixel| {
         let r = if pq { pq_to_linear(pixel[0]) } else { hlg_to_linear(pixel[0]) };
@@ -657,6 +657,8 @@ fn decode_pixels(bytes: &[u8], container: &Container) -> Result<Rgb32FImage> {
         Ok(mut decoded) => {
             // HDR masters are mapped to SDR here rather than handled further down the pipeline:
             // the result is already linear sRGB, which is what the rest of the app works in.
+            // The pipeline takes encoded sRGB and linearises it itself, so an SDR frame is passed
+            // through untouched and an HDR frame is tone mapped straight into encoded sRGB.
             match container.color() {
                 ContainerColor::Cicp {
                     transfer: Some(HdrTransfer::Pq),
@@ -666,12 +668,7 @@ fn decode_pixels(bytes: &[u8], container: &Container) -> Result<Rgb32FImage> {
                     transfer: Some(HdrTransfer::Hlg),
                     ..
                 } => hdr_to_sdr(&mut decoded, false),
-                _ => {
-                    use rayon::prelude::*;
-                    decoded.as_mut().par_iter_mut().for_each(|value| {
-                        *value = srgb_decode(*value);
-                    });
-                }
+                _ => {}
             }
             return Ok(decoded);
         }
@@ -688,7 +685,7 @@ fn decode_pixels(bytes: &[u8], container: &Container) -> Result<Rgb32FImage> {
     })?;
     let data: Vec<f32> = rgba
         .chunks_exact(3)
-        .flat_map(|channels| channels.iter().map(|value| srgb_decode(*value as f32 / 255.0)))
+        .flat_map(|channels| channels.iter().map(|value| *value as f32 / 255.0))
         .collect();
     Rgb32FImage::from_raw(width, height, data).ok_or_else(|| anyhow!("Invalid HEIF image size"))
 }
