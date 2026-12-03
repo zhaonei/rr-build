@@ -158,23 +158,13 @@ jobs:
           echo "heif:";   ls -la src-tauri/libs/arm64-v8a/heif   2>/dev/null || echo "missing"
 
       - name: Use Maven mirrors (Maven Central rate-limits CI runners)
+        shell: bash
         run: |
           mkdir -p ~/.gradle
-          printf '%s\n' \
-            "def mirrors = [" \
-            "  \"https://maven.aliyun.com/repository/public\"," \
-            "  \"https://maven.aliyun.com/repository/google\"," \
-            "  \"https://maven.aliyun.com/repository/gradle-plugin\"," \
-            "]" \
-            "settingsEvaluated { settings ->" \
-            "  settings.pluginManagement.repositories { mirrors.each { m -> maven { url m } } }" \
-            "  try { settings.dependencyResolutionManagement.repositories { mirrors.each { m -> maven { url m } } } } catch (ignored) {}" \
-            "}" \
-            "allprojects {" \
-            "  buildscript { repositories { mirrors.each { m -> maven { url m } } } }" \
-            "  repositories { mirrors.each { m -> maven { url m } } }" \
-            "}" \
-            > ~/.gradle/init.gradle
+          printf '%b' "$INIT_GRADLE" > ~/.gradle/init.gradle
+          echo '--- init.gradle ---'; cat ~/.gradle/init.gradle
+        env:
+          INIT_GRADLE: "def mirrors = ['https://maven.aliyun.com/repository/public','https://maven.aliyun.com/repository/google','https://maven.aliyun.com/repository/gradle-plugin']\nsettingsEvaluated { s ->\n  try { s.pluginManagement.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n  try {\n    s.dependencyResolutionManagement.repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)\n    s.dependencyResolutionManagement.repositories { mirrors.each { m -> maven { url m } } }\n  } catch (e) { }\n}\nallprojects { p ->\n  try { p.buildscript.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n  try { p.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n}\n"
 
       - name: Build APK
         shell: bash
