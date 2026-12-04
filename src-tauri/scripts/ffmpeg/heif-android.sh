@@ -4,7 +4,7 @@
 set -euo pipefail
 
 NDK="${1:?ndk root}"
-OUT="${2:?output dir}"
+OUT="$(realpath -m "${2:?output dir}")"
 LIBDE265_VERSION=1.1.3
 LIBHEIF_VERSION=1.23.7
 API=26
@@ -76,3 +76,5 @@ cp -aL "$PREFIX/lib/libheif.so" "$OUT/libheif.so"
 cp -aL "$PREFIX/lib/libde265.so" "$OUT/libde265.so"
 cp -a "$WORK/libheif-$LIBHEIF_VERSION/COPYING" "$OUT/LICENSE-libheif.txt"
 cp -a "$WORK/libde265-$LIBDE265_VERSION/COPYING" "$OUT/LICENSE-libde265.txt"
+
+test -f "$OUT/libheif.so" && test -f "$OUT/libde265.so" || { echo "missing heif libraries" >&2; exit 1; }

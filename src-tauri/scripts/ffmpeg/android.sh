@@ -4,7 +4,7 @@
 set -euo pipefail
 
 NDK="${1:?ndk root}"
-OUT="${2:?output dir}"
+OUT="$(realpath -m "${2:?output dir}")"
 VERSION=9.0.2
 API=26
 
@@ -51,3 +51,7 @@ for lib in avutil swresample swscale avcodec avformat avfilter; do
   cp -aL "$WORK/prefix/lib/lib$lib.so" "$OUT/lib$lib.so"
 done
 cp -a "$WORK/prefix/LICENSE.txt" "$OUT/" 2>/dev/null || cp -a "$SRC/COPYING.LGPLv2.1" "$OUT/LICENSE.txt"
+
+for lib in avutil swresample swscale avcodec avformat avfilter; do
+  test -f "$OUT/lib$lib.so" || { echo "missing $OUT/lib$lib.so" >&2; exit 1; }
+done
