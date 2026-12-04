@@ -248,7 +248,9 @@ export const notifyFrameError = (error: unknown) => {
 };
 
 const gpuRendererOf = (state: ReturnType<typeof useSettingsStore.getState>) =>
-  state.appSettings?.useWgpuRenderer !== false;
+  // Android always previews through the wgpu backend (the direct-surface toggle only exists for
+  // desktops), so the renderer the video editor relies on is already present there.
+  state.appSettings?.useWgpuRenderer !== false || state.osPlatform === 'android';
 
 const hasGpuRenderer = () => gpuRendererOf(useSettingsStore.getState());
 
