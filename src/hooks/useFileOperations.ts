@@ -359,7 +359,8 @@ export function useFileOperations(
       try {
         const nonRaw = supportedTypes?.nonRaw || [];
         const raw = supportedTypes?.raw || [];
-        const video = isAndroid ? [] : supportedTypes?.video || [];
+        // Video needs the bundled FFmpeg, which now ships on Android too.
+        const video = supportedTypes?.video || [];
 
         const expandExtensions = (exts: string[]) => {
           return Array.from(new Set(exts.flatMap((ext) => [ext.toLowerCase(), ext.toUpperCase()])));
