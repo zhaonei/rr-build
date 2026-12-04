@@ -164,7 +164,7 @@ jobs:
           printf '%b' "$INIT_GRADLE" > ~/.gradle/init.gradle
           echo '--- init.gradle ---'; cat ~/.gradle/init.gradle
         env:
-          INIT_GRADLE: "def mirrors = ['https://maven.aliyun.com/repository/public','https://maven.aliyun.com/repository/central','https://maven.aliyun.com/repository/google','https://repo.huaweicloud.com/repository/maven/','https://mirrors.cloud.tencent.com/nexus/repository/maven-public/']\nsettingsEvaluated { s ->\n  try { s.pluginManagement.repositories { gradlePluginPortal(); mirrors.each { m -> maven { url m } } } } catch (e) { }\n  try { s.dependencyResolutionManagement.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n}\nallprojects { p ->\n  try { p.buildscript.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n  try { p.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n}\n"
+          INIT_GRADLE: "def mirrors = ['https://maven.aliyun.com/repository/public','https://maven.aliyun.com/repository/central','https://maven.aliyun.com/repository/google']\nsettingsEvaluated { s ->\n  try { s.pluginManagement.repositories { gradlePluginPortal(); mirrors.each { m -> maven { url m } } } } catch (e) { }\n  try { s.dependencyResolutionManagement.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n}\nallprojects { p ->\n  try { p.buildscript.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n  try { p.repositories { mirrors.each { m -> maven { url m } } } } catch (e) { }\n}\n"
 
       - name: Build APK
         shell: bash
