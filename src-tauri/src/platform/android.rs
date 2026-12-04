@@ -522,7 +522,8 @@ pub fn android_native_library_dir() -> Option<String> {
         .ok()?
         .l()
         .ok()?;
-    let text = env.get_string(&JString::from(dir)).ok()?;
+    let dir_java = JString::from(dir);
+    let text = env.get_string(&dir_java).ok()?;
     Some(text.to_string_lossy().into_owned())
 }
 
