@@ -454,20 +454,13 @@ const programInputs = () => {
 const rendersInputs = (inputs: Array<unknown>) =>
   !!renderedInputs && renderedInputs.every((value, index) => value === inputs[index]);
 
-// Android has no native surface to present into, so frames are rendered and installed as the
-// editor preview image instead of being pushed to a wgpu display.
-const presentsThroughWgpu = () => {
-  const state = useSettingsStore.getState();
-  return state.osPlatform !== 'android' && state.appSettings?.useWgpuRenderer !== false;
-};
-
 const renderOnce = async (originals = false) => {
   const { project, playhead, isPlaying } = getVideo();
   if (!project || isPlaying || !isProgramView()) return;
   renderedInputs = programInputs();
   const view = await viewRequest(project);
   await withRevision(withoutHiddenLayer(project, hiddenLayer), (revision) =>
-    invoke(presentsThroughWgpu() ? Invokes.VideoRenderFrame : Invokes.VideoInstallFrame, {
+    invoke(Invokes.VideoRenderFrame, {
       request: { revision, time: ticksToSeconds(playhead), view: originals ? { ...view, useProxies: false } : view },
     }),
   );

@@ -4,8 +4,6 @@ import { VideoProject } from '../../types/video';
 import { Adjustments } from '../adjustments';
 import { enterSequence } from './nesting';
 
-const isAndroidRuntime = () =>
-  typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 
 const UNKNOWN_REVISION = 'Unknown project revision';
 
@@ -38,24 +36,8 @@ const projectBody = (project: VideoProject, base: Sent | null) => {
   return body;
 };
 
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
-  }
-  return btoa(binary);
-};
-
-const setProject = (project: VideoProject, base: Sent | null) => {
-  const body = projectBody(project, base);
-  // The Android webview cannot hand a raw buffer to the IPC layer, so the payload travels as
-  // base64 text there and the command decodes it.
-  if (isAndroidRuntime()) {
-    return invoke<number>(Invokes.VideoSetProject, { data: toBase64(body) });
-  }
-  return invoke<number>(Invokes.VideoSetProject, body);
-};
+const setProject = (project: VideoProject, base: Sent | null) =>
+  invoke<number>(Invokes.VideoSetProject, projectBody(project, base));
 
 const sendProject = (project: VideoProject) => {
   const base = latest;

@@ -147,8 +147,6 @@ export enum Invokes {
   VideoRemoveRecentProject = 'video_remove_recent_project',
   VideoRenameProject = 'video_rename_project',
   VideoRenderFrame = 'video_render_frame',
-  IsMotionPhotoFile = 'is_motion_photo_file',
-  ExtractMotionVideo = 'extract_motion_video',
   VideoInstallFrame = 'video_install_frame',
   VideoSequenceFilmstrip = 'video_sequence_filmstrip',
   VideoSetProject = 'video_set_project',

@@ -4,7 +4,6 @@ pub mod file_ops;
 pub mod folders;
 pub mod listing;
 pub mod preset_converter;
-pub mod motion;
 pub mod presets;
 pub mod sidecars;
 pub mod tagging;

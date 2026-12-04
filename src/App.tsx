@@ -472,15 +472,6 @@ function App() {
     isFinishing: isExternalEditFinishing,
     finishExternalEdit,
   } = useExternalEditSession(handleImageSelect, handleOpenContainingFolder, handleSelectAlbum);
-  useEffect(() => {
-    const open = (event: Event) => {
-      const path = (event as CustomEvent<string>).detail;
-      if (path) void handleImageSelect(path);
-    };
-    window.addEventListener('rapidraw-open-path', open);
-    return () => window.removeEventListener('rapidraw-open-path', open);
-  }, [handleImageSelect]);
-
 
   const {
     handleRate,

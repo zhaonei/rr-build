@@ -139,20 +139,10 @@ impl Revisions {
 
 #[tauri::command]
 pub async fn video_set_project(request: Request<'_>, app_handle: AppHandle) -> Result<u64, String> {
-    // Android's IPC cannot carry a raw body, so the same payload also arrives as base64 JSON.
-    let body = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
-        InvokeBody::Json(value) => {
-            let encoded = value
-                .get("data")
-                .and_then(|data| data.as_str())
-                .ok_or_else(|| "Expected a raw project".to_string())?;
-            use base64::Engine as _;
-            base64::engine::general_purpose::STANDARD
-                .decode(encoded)
-                .map_err(|err| format!("Invalid project payload: {}", err))?
-        }
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected a raw project".to_string());
     };
+    let body = bytes.clone();
     blocking(move || {
         let revisions = &app_handle.state::<VideoState>().revisions;
         let revision = revisions.parse(&body)?;

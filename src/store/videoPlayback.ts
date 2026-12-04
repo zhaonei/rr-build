@@ -256,19 +256,10 @@ const followEdits = () => {
   useEditorStore.subscribe(followView);
 };
 
-const isAndroidRuntime = () =>
-  typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
-
 const startPlayback = async () => {
   followEdits();
   const { project, playhead, isPlaying, session, loop } = getVideo();
   if (!project || isPlaying || !session || playbackBlocked()) return;
-  if (isAndroidRuntime()) {
-    // Real-time playback streams frames over a JavaScript channel, which the Android webview does
-    // not provide; scrubbing still renders every frame, so say that instead of failing silently.
-    showError('video.toasts.playbackUnsupported', null, {});
-    return;
-  }
   const [rangeStart, rangeEnd] = playbackRange();
   if (rangeEnd <= rangeStart) return;
   const nearEnd = playhead >= rangeEnd - frameTicks(project.settings.fps) * 1.5;
