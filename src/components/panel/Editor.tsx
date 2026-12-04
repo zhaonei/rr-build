@@ -10,7 +10,7 @@ import {
 } from 'react';
 import FloatingHistogram from './editor/FloatingHistogram';
 import { Crop, PercentCrop } from 'react-image-crop';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Play } from 'lucide-react';
 import clsx from 'clsx';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -47,6 +47,7 @@ import { CompareView } from '../../types/settings';
 import { Panel } from '../../types/ui';
 import { TransformState } from '../../types/editor';
 import { Invokes } from '../../types/invokes';
+import { toast } from 'react-toastify';
 import { cancelCanvasTool, croppedImageSize, useEditorStore, WgpuPhase } from '../../store/useEditorStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { usableActivePanel, useUIStore } from '../../store/useUIStore';
@@ -260,6 +261,31 @@ export default function Editor({
   const { setAdjustments, toggleCompare, selectCompareMode, handleZoomChange } = useEditorActions();
 
   const [crop, setCrop] = useState<Crop | null>(null);
+  const [isMotionPhoto, setIsMotionPhoto] = useState(false);
+  useEffect(() => {
+    const path = selectedImage?.path;
+    if (!path || !/\.(jpe?g|heic|heif|hif)$/i.test(path)) {
+      setIsMotionPhoto(false);
+      return;
+    }
+    let alive = true;
+    invoke<boolean>(Invokes.IsMotionPhotoFile, { path })
+      .then((found) => alive && setIsMotionPhoto(found))
+      .catch(() => alive && setIsMotionPhoto(false));
+    return () => {
+      alive = false;
+    };
+  }, [selectedImage?.path]);
+
+  const openMotionVideo = useCallback(() => {
+    const path = selectedImage?.path;
+    if (!path) return;
+    invoke<string>(Invokes.ExtractMotionVideo, { path })
+      .then((clip) => window.dispatchEvent(new CustomEvent('rapidraw-open-path', { detail: clip })))
+      .catch((err) => toast.error(String(err)));
+  }, [selectedImage?.path]);
+
+
   const prevCropParams = useRef<any>(null);
   const lastValidCropRef = useRef<PercentCrop | null>(null);
   const cropResizeStartRef = useRef<PercentCrop | null>(null);
@@ -2922,6 +2948,14 @@ export default function Editor({
         />
         <SpeedEditOverlay />
         {histogramOpen && <FloatingHistogram onClose={() => onToggleHistogram?.()} />}
+        {isMotionPhoto && (
+          <button
+            onClick={openMotionVideo}
+            className="absolute bottom-3 left-3 z-30 flex items-center gap-1 rounded-full bg-bg-secondary/90 px-3 py-1.5 text-[11px] text-text-primary shadow-lg"
+          >
+            <Play size={13} /> 动图
+          </button>
+        )}
         <ViewerModePill />
       </div>
     </div>

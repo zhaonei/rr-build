@@ -645,6 +645,8 @@ pub fn run() {
             render::commands::apply_adjustments,
             render::commands::subscribe_analytics,
             render::commands::generate_preview_for_path,
+            library::motion::is_motion_photo_file,
+            library::motion::extract_motion_video,
             library::presets::generate_preset_preview,
             render::commands::generate_uncropped_preview,
             app::logging::get_log_file_path,
