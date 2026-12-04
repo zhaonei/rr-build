@@ -151,14 +151,23 @@ unsafe fn open_library(path: &Path) -> Result<libloading::Library, libloading::E
 fn load() -> Option<Libav> {
     #[cfg(target_os = "android")]
     {
-        // The packaged libraries live in the app's native library directory, which the dynamic
-        // linker searches for bare names.
+        // The packaged libraries live in the app's native library directory. The linker usually
+        // resolves the bare names, but some devices only honour an absolute path, so try both.
         match load_from_dirless() {
             Ok(libav) => {
                 log::info!("Loaded packaged FFmpeg for Android");
                 return Some(libav);
             }
-            Err(err) => log::info!("No packaged FFmpeg: {}", err),
+            Err(err) => log::info!("Bare-name load failed: {}", err),
+        }
+        if let Some(dir) = crate::platform::android::android_native_library_dir() {
+            match load_from(std::path::Path::new(&dir)) {
+                Ok(libav) => {
+                    log::info!("Loaded FFmpeg from {}", dir);
+                    return Some(libav);
+                }
+                Err(err) => log::warn!("Could not load FFmpeg from {}: {}", dir, err),
+            }
         }
     }
     for dir in search_dirs() {

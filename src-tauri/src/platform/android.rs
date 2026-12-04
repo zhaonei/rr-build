@@ -504,6 +504,28 @@ fn open_android_output_stream<'a>(
 }
 
 
+
+#[cfg(target_os = "android")]
+pub fn android_native_library_dir() -> Option<String> {
+    let vm = unsafe { JavaVM::from_raw(android_context().vm().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let context = unsafe {
+        JObject::from_raw(ndk_context::android_context().context().cast())
+    };
+    let info = env
+        .call_method(&context, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    let dir = env
+        .get_field(&info, "nativeLibraryDir", "Ljava/lang/String;")
+        .ok()?
+        .l()
+        .ok()?;
+    let text = env.get_string(&JString::from(dir)).ok()?;
+    Some(text.to_string_lossy().into_owned())
+}
+
 #[cfg(target_os = "android")]
 pub fn decode_heif_bitmap(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let vm = unsafe { JavaVM::from_raw(android_context().vm().cast()) }
