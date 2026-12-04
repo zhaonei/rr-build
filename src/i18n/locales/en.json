@@ -3411,7 +3411,8 @@
       "probeFailed_other": "Could not read {{count}} files.",
       "aiMasksFailed": "Could not update the AI masks.",
       "reframeFailed": "Could not reframe the clip.",
-      "frameFailed": "Could not show this frame."
+      "frameFailed": "Could not show this frame.",
+      "playbackUnsupported": "Playback needs the desktop renderer; scrub the timeline to preview."
     },
     "gpuRenderer": {
       "title": "Video editing is unavailable",

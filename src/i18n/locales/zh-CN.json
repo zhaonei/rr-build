@@ -3404,7 +3404,8 @@
       "probeFailed_other": "无法读取 {{count}} 个文件。",
       "aiMasksFailed": "无法更新 AI 蒙版。",
       "reframeFailed": "无法对片段重新构图。",
-      "frameFailed": "无法显示此帧。"
+      "frameFailed": "无法显示此帧。",
+      "playbackUnsupported": "实时播放需要桌面渲染器；可拖动时间线逐帧预览。"
     },
     "gpuRenderer": {
       "title": "无法使用视频编辑",
