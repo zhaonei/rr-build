@@ -33,10 +33,10 @@ cd "$SRC"
   --enable-shared --disable-static --enable-pic \
   --disable-programs --disable-doc --disable-debug --disable-avdevice --disable-network \
   --disable-autodetect --disable-everything --disable-symver \
-  --enable-protocol=file \
+  --enable-jni --enable-protocol=file,android_content \
   --enable-demuxer=mov,matroska,mpegts,mpegps,avi,image2 \
   --enable-parser=h264,hevc,aac,av1,vp9,mjpeg,png \
-  --enable-decoder=h264,hevc,av1,vp9,mpeg4,prores,mjpeg,png,aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_f32le \
+  --enable-decoder=h264,hevc,av1,vp8,vp9,mpeg4,prores,mjpeg,png,aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s32le \
   --enable-encoder=aac,pcm_s16le,prores_ks \
   --enable-filter=scale,format,null,aresample,aformat,atrim,asetpts,fps,transpose,hflip,vflip,volume,apad,anull \
   --enable-muxer=mp4,matroska,webm \

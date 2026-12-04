@@ -54,7 +54,7 @@ export const showError = (key: ParseKeys, error: unknown, { retry, values, id = 
   if (error !== null) console.error(error);
   const content = createElement(ActionToast, {
     message: String(i18n.t(key, values)),
-    detail: error === null ? null : errorCause(error),
+    detail: error === null ? null : errorCause(error) ?? errorReason(error),
     action: retry ? i18n.t('ui.errors.retry') : undefined,
     onAction: retry
       ? () => {
