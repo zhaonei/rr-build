@@ -1932,3 +1932,16 @@ index 591dcf2..76a0a5f 100644
          None => crate::pipeline::is_supported_raw_path(name),
      })
  }
+diff --git a/crates/calibraw-ui/src/app/luts.rs b/crates/calibraw-ui/src/app/luts.rs
+index 2d22829..721e89b 100644
+--- a/crates/calibraw-ui/src/app/luts.rs
++++ b/crates/calibraw-ui/src/app/luts.rs
+@@ -713,7 +713,7 @@ impl CalibRawApp {
+                 if self.luts.import_folder.as_deref() == Some(id) {
+                     self.luts.import_folder = None;
+                 }
+-                self.ui.notice = Some(tr("Removed the LUT folder; its LUTs are now uncategorized."));
++                self.ui.notice = Some(tr("Removed the LUT folder; its LUTs are now uncategorized.").to_owned());
+             }
+             Err(error) => self.report_error(
+                 ErrorKind::Luts,
