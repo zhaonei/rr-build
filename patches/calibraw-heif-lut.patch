@@ -1920,3 +1920,15 @@ index 1d733fc..0ea52ad 100644
              None => {}
          }
      }
+diff --git a/crates/calibraw-core/src/thumbnail_cache.rs b/crates/calibraw-core/src/thumbnail_cache.rs
+index 591dcf2..76a0a5f 100644
+--- a/crates/calibraw-core/src/thumbnail_cache.rs
++++ b/crates/calibraw-core/src/thumbnail_cache.rs
+@@ -437,6 +437,7 @@ pub fn rendered_as_in_1_6(name: &Path, file: &Path) -> Result<bool, String> {
+     Ok(match RenderedImageFormat::from_path(name) {
+         Some(RenderedImageFormat::Jpeg) => true,
+         Some(RenderedImageFormat::Png) => false,
++        Some(RenderedImageFormat::Heif) => false,
+         None => crate::pipeline::is_supported_raw_path(name),
+     })
+ }
