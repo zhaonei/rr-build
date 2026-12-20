@@ -1945,3 +1945,385 @@ index 2d22829..721e89b 100644
              }
              Err(error) => self.report_error(
                  ErrorKind::Luts,
+diff --git a/crates/calibraw-core/src/luts/library.rs b/crates/calibraw-core/src/luts/library.rs
+index c37d653..29fdf45 100644
+--- a/crates/calibraw-core/src/luts/library.rs
++++ b/crates/calibraw-core/src/luts/library.rs
+@@ -22,10 +22,13 @@ pub const MAX_LUT_NAME_CHARS: usize = 64;
+ const INDEX_FILE: &str = "luts.json";
+ const INDEX_FORMAT: &str = "CalibRaw LUT library";
+ /// Bump for every incompatible change to the index layout.
+-const INDEX_SCHEMA_VERSION: u32 = 2;
++const INDEX_SCHEMA_VERSION: u32 = 3;
+ const fn expanded_default() -> bool {
+     true
+ }
++const fn uncategorized_expanded_default() -> bool {
++    false
++}
+ const MAX_INDEX_BYTES: u64 = 4 * 1024 * 1024;
+ /// Parsed LUTs kept for reuse. A 65-point LUT holds about 3.3 MB.
+ const CACHED_LUTS: usize = 8;
+@@ -122,7 +125,7 @@ struct IndexDocument {
+     luts: Vec<LutEntry>,
+     #[serde(default)]
+     folders: Vec<LutFolder>,
+-    #[serde(default = "expanded_default")]
++    #[serde(default = "uncategorized_expanded_default")]
+     uncategorized_expanded: bool,
+ }
+ 
+@@ -256,7 +259,7 @@ impl LutLibrary {
+             store: LutStore::new(folder),
+             entries: Vec::new(),
+             folders: Vec::new(),
+-            uncategorized_expanded: true,
++            uncategorized_expanded: false,
+         }
+     }
+ 
+@@ -518,7 +521,7 @@ impl LutLibrary {
+ 
+     fn sort(&mut self) {
+         self.entries
+-            .sort_by_cached_key(|entry| (entry.name.to_lowercase(), entry.id));
++            .sort_by(|left, right| natural_cmp(&left.name, &right.name).then_with(|| left.id.cmp(&right.id)));
+     }
+ 
+     fn write_index(&self) -> Result<(), LutLibraryError> {
+@@ -555,12 +558,16 @@ fn read_index(
+             "the LUT list is not a CalibRaw LUT library".to_owned(),
+         ));
+     }
+-    if document.schema_version != 1 && document.schema_version != INDEX_SCHEMA_VERSION {
++    if !(1..=INDEX_SCHEMA_VERSION).contains(&document.schema_version) {
+         return Err(LutLibraryError::InvalidIndex(format!(
+             "LUT list schema {} is not supported",
+             document.schema_version
+         )));
+     }
++    // Builds before schema 3 opened Uncategorized by default, which left large
++    // libraries as one flat list. Collapse it once on upgrade; later toggles
++    // are persisted in schema 3.
++    let uncategorized_expanded = document.schema_version >= 3 && document.uncategorized_expanded;
+     let mut folders: Vec<LutFolder> = Vec::new();
+     for mut item in document.folders {
+         item.name = normalize_name(&item.name)?;
+@@ -583,7 +590,48 @@ fn read_index(
+             entries.push(entry);
+         }
+     }
+-    Ok((entries, folders, document.uncategorized_expanded))
++    Ok((entries, folders, uncategorized_expanded))
++}
++
++/// Case-insensitive natural ordering: digit runs compare by numeric value, so
++/// `2-...` comes before `10-...` instead of by code point.
++fn natural_cmp(left: &str, right: &str) -> std::cmp::Ordering {
++    let left = left.to_lowercase();
++    let right = right.to_lowercase();
++    let (left_bytes, right_bytes) = (left.as_bytes(), right.as_bytes());
++    let (mut i, mut j) = (0usize, 0usize);
++    while i < left_bytes.len() && j < right_bytes.len() {
++        if left_bytes[i].is_ascii_digit() && right_bytes[j].is_ascii_digit() {
++            let start_i = i;
++            while i < left_bytes.len() && left_bytes[i].is_ascii_digit() {
++                i += 1;
++            }
++            let start_j = j;
++            while j < right_bytes.len() && right_bytes[j].is_ascii_digit() {
++                j += 1;
++            }
++            let number_i = &left[start_i..i];
++            let number_j = &right[start_j..j];
++            let trimmed_i = number_i.trim_start_matches('0');
++            let trimmed_j = number_j.trim_start_matches('0');
++            let order = trimmed_i
++                .len()
++                .cmp(&trimmed_j.len())
++                .then_with(|| trimmed_i.cmp(trimmed_j))
++                .then_with(|| number_i.len().cmp(&number_j.len()));
++            if order != std::cmp::Ordering::Equal {
++                return order;
++            }
++        } else {
++            let order = left_bytes[i].cmp(&right_bytes[j]);
++            if order != std::cmp::Ordering::Equal {
++                return order;
++            }
++            i += 1;
++            j += 1;
++        }
++    }
++    left_bytes.len().cmp(&right_bytes.len())
+ }
+ 
+ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, LutLibraryError> {
+diff --git a/crates/calibraw-ui/src/app/luts.rs b/crates/calibraw-ui/src/app/luts.rs
+index 721e89b..8011c19 100644
+--- a/crates/calibraw-ui/src/app/luts.rs
++++ b/crates/calibraw-ui/src/app/luts.rs
+@@ -668,6 +668,7 @@ impl CalibRawApp {
+         match self.luts.create_folder(name) {
+             Ok(folder) => {
+                 self.luts.new_folder_name.clear();
++                self.luts.import_folder = Some(folder.id.clone());
+                 self.ui.notice = Some(tr_fmt(
+                     "Created the LUT folder “{name}”.",
+                     &[("name", &folder.name)],
+@@ -680,6 +681,10 @@ impl CalibRawApp {
+         }
+     }
+ 
++    pub(crate) fn open_lut_folder_manager(&mut self) {
++        self.ui.settings_dialog = Some(crate::app::SettingsDialog::Luts);
++    }
++
+     pub(crate) fn start_lut_folder_rename(&mut self, id: &str, name: &str) {
+         self.luts.rename_folder = Some(LutFolderRename {
+             id: id.to_owned(),
+diff --git a/crates/calibraw-ui/src/ui/settings/lut_library.rs b/crates/calibraw-ui/src/ui/settings/lut_library.rs
+index 147cb2e..8325066 100644
+--- a/crates/calibraw-ui/src/ui/settings/lut_library.rs
++++ b/crates/calibraw-ui/src/ui/settings/lut_library.rs
+@@ -120,7 +120,7 @@ impl Settings {
+                             .collect();
+                         let label = format!(
+                             "{} {} ({})",
+-                            if folder.expanded { "▾" } else { "▸" },
++                            if folder.expanded { "[-]" } else { "[+]" },
+                             folder.name,
+                             matching.len()
+                         );
+@@ -204,7 +204,7 @@ impl Settings {
+                         .collect();
+                     let label = format!(
+                         "{} {} ({})",
+-                        if uncategorized_expanded { "▾" } else { "▸" },
++                        if uncategorized_expanded { "[-]" } else { "[+]" },
+                         tr("Uncategorized"),
+                         uncategorized.len()
+                     );
+diff --git a/crates/calibraw-ui/src/ui/sidebar/look_lut.rs b/crates/calibraw-ui/src/ui/sidebar/look_lut.rs
+index fe9002b..5064d9d 100644
+--- a/crates/calibraw-ui/src/ui/sidebar/look_lut.rs
++++ b/crates/calibraw-ui/src/ui/sidebar/look_lut.rs
+@@ -34,6 +34,10 @@ pub(super) enum LookLutAction {
+     Toggle,
+     /// No LUT, switched on.
+     Reset,
++    NewFolder(String),
++    ManageFolders,
++    SetImportFolder(Option<String>),
++    MoveSelectedLut(Option<String>),
+     ToggleFolder(String),
+     ToggleUncategorized,
+ }
+@@ -53,6 +57,8 @@ pub(super) struct LookLutView<'a> {
+     pub(super) entries: &'a [LutEntry],
+     pub(super) folders: &'a [LutFolder],
+     pub(super) uncategorized_expanded: bool,
++    /// The folder the next Import… writes into; `None` is Uncategorized.
++    pub(super) import_folder: Option<&'a str>,
+     pub(super) can_import: bool,
+     /// Docked, the card folds and its list is a few rows high. In portrait
+     /// it shows alone, and its list fills the panel so the card fits whole.
+@@ -60,9 +66,9 @@ pub(super) struct LookLutView<'a> {
+ }
+ 
+ impl Sidebar {
+-    /// The LUT card: None, folder groups with their LUTs, then the amount of
+-    /// the chosen LUT and Import…. A LUT the library does not hold is listed
+-    /// as missing.
++    /// The LUT card: folder controls, None, folder groups with their LUTs,
++    /// then the amount of the chosen LUT and Import…. A LUT the library does
++    /// not hold is listed as missing.
+     pub(super) fn show_look_lut(ui: &mut Ui, view: &LookLutView<'_>) -> LookLutResponse {
+         let mut response = LookLutResponse {
+             action: None,
+@@ -73,6 +79,59 @@ impl Sidebar {
+         let state = CardState::new(view.on, view.look.is_some());
+         let card = Self::adjustment_card(ui, LOOK_LUT_CARD_TITLE, false, foldable, state, |ui| {
+             let query = Self::show_look_lut_search(ui, view.entries.len());
++
++            let creating_id = ui.id().with("develop-lut-new-folder-open");
++            let name_id = ui.id().with("develop-lut-new-folder-name");
++            let mut creating = ui
++                .data_mut(|data| data.get_temp::<bool>(creating_id).unwrap_or(false));
++            ui.horizontal(|ui| {
++                if moduwu_design::secondary_button_enabled(
++                    ui,
++                    view.can_import,
++                    tr("New folder…"),
++                )
++                .clicked()
++                {
++                    creating = !creating;
++                }
++                if moduwu_design::secondary_button_enabled(
++                    ui,
++                    view.can_import,
++                    tr("Manage folders…"),
++                )
++                .clicked()
++                {
++                    response.action = Some(LookLutAction::ManageFolders);
++                }
++            });
++            if creating {
++                let mut name = ui
++                    .data_mut(|data| data.get_temp::<String>(name_id).unwrap_or_default());
++                ui.horizontal(|ui| {
++                    ui.add(
++                        moduwu_design::singleline_text_edit(&mut name)
++                            .hint_text(tr("Folder name…")),
++                    );
++                    if moduwu_design::secondary_button_enabled(
++                        ui,
++                        !name.trim().is_empty(),
++                        tr("Create"),
++                    )
++                    .clicked()
++                    {
++                        response.action = Some(LookLutAction::NewFolder(name.trim().to_owned()));
++                        name.clear();
++                        creating = false;
++                    }
++                    if moduwu_design::secondary_button_enabled(ui, true, tr("Cancel")).clicked() {
++                        name.clear();
++                        creating = false;
++                    }
++                });
++                ui.data_mut(|data| data.insert_temp(name_id, name));
++            }
++            ui.data_mut(|data| data.insert_temp(creating_id, creating));
++
+             let items = look_lut_items(view, &query);
+             let list_id = "develop-look-lut-list";
+             let list = match view.layout {
+@@ -97,6 +156,35 @@ impl Sidebar {
+                 response.hovered = Some(choice);
+             }
+             if let Some(look) = view.look {
++                if let Some(entry) = view.entries.iter().find(|entry| entry.id == look.id) {
++                    let mut target = entry.folder.clone();
++                    let previous = target.clone();
++                    ui.horizontal(|ui| {
++                        ui.label(tr("Move LUT to"));
++                        let selected = target
++                            .as_deref()
++                            .and_then(|id| view.folders.iter().find(|folder| folder.id == id))
++                            .map_or_else(
++                                || tr("Uncategorized").to_owned(),
++                                |folder| folder.name.clone(),
++                            );
++                        egui::ComboBox::from_id_salt(("develop-lut-move", look.id))
++                            .selected_text(selected)
++                            .show_ui(ui, |ui| {
++                                ui.selectable_value(&mut target, None, tr("Uncategorized"));
++                                for folder in view.folders {
++                                    ui.selectable_value(
++                                        &mut target,
++                                        Some(folder.id.clone()),
++                                        &folder.name,
++                                    );
++                                }
++                            });
++                    });
++                    if target != previous {
++                        response.action = Some(LookLutAction::MoveSelectedLut(target));
++                    }
++                }
+                 let mut percent = look.amount * 100.0;
+                 if AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
+                     .decimals(0)
+@@ -107,8 +195,37 @@ impl Sidebar {
+                     response.action = Some(LookLutAction::Amount(percent / 100.0));
+                 }
+             }
+-            if view.can_import && moduwu_design::full_width_button(ui, tr("Import…")).clicked() {
+-                response.action = Some(LookLutAction::Import);
++            if view.can_import {
++                let mut target = view.import_folder.map(str::to_owned);
++                let previous = target.clone();
++                ui.horizontal(|ui| {
++                    ui.label(tr("Import into"));
++                    let selected = target
++                        .as_deref()
++                        .and_then(|id| view.folders.iter().find(|folder| folder.id == id))
++                        .map_or_else(
++                            || tr("Uncategorized").to_owned(),
++                            |folder| folder.name.clone(),
++                        );
++                    egui::ComboBox::from_id_salt("develop-lut-import-folder")
++                        .selected_text(selected)
++                        .show_ui(ui, |ui| {
++                            ui.selectable_value(&mut target, None, tr("Uncategorized"));
++                            for folder in view.folders {
++                                ui.selectable_value(
++                                    &mut target,
++                                    Some(folder.id.clone()),
++                                    &folder.name,
++                                );
++                            }
++                        });
++                });
++                if target != previous {
++                    response.action = Some(LookLutAction::SetImportFolder(target));
++                }
++                if moduwu_design::full_width_button(ui, tr("Import…")).clicked() {
++                    response.action = Some(LookLutAction::Import);
++                }
+             }
+         });
+         match card {
+@@ -190,7 +307,7 @@ fn look_lut_items(view: &LookLutView<'_>, query: &str) -> Vec<PreviewListItem<Lu
+             .iter()
+             .filter(|entry| entry.folder.as_deref() == Some(folder.id.as_str()))
+             .collect();
+-        let marker = if folder.expanded { "▾" } else { "▸" };
++        let marker = if folder.expanded { "[-]" } else { "[+]" };
+         items.push(PreviewListItem::choice(
+             LutRowKey::Folder(folder.id.clone()),
+             format!("{marker} {} ({})", folder.name, matching.len()),
+@@ -212,9 +329,9 @@ fn look_lut_items(view: &LookLutView<'_>, query: &str) -> Vec<PreviewListItem<Lu
+         })
+         .collect();
+     let marker = if view.uncategorized_expanded {
+-        "▾"
++        "[-]"
+     } else {
+-        "▸"
++        "[+]"
+     };
+     items.push(PreviewListItem::choice(
+         LutRowKey::Uncategorized,
+diff --git a/crates/calibraw-ui/src/ui/sidebar/navigation.rs b/crates/calibraw-ui/src/ui/sidebar/navigation.rs
+index 0ea52ad..07d85f8 100644
+--- a/crates/calibraw-ui/src/ui/sidebar/navigation.rs
++++ b/crates/calibraw-ui/src/ui/sidebar/navigation.rs
+@@ -912,6 +912,7 @@ impl Sidebar {
+                         entries: app.luts.entries(),
+                         folders: app.luts.folders(),
+                         uncategorized_expanded: app.luts.uncategorized_expanded(),
++                        import_folder: app.luts.import_folder.as_deref(),
+                         can_import: app.luts.is_available(),
+                         layout,
+                     },
+@@ -947,6 +948,16 @@ impl Sidebar {
+                 let expanded = app.luts.uncategorized_expanded();
+                 app.luts.set_uncategorized_expanded(!expanded);
+             }
++            Some(look_lut::LookLutAction::NewFolder(name)) => app.create_lut_folder(&name),
++            Some(look_lut::LookLutAction::ManageFolders) => app.open_lut_folder_manager(),
++            Some(look_lut::LookLutAction::SetImportFolder(folder)) => {
++                app.luts.import_folder = folder;
++            }
++            Some(look_lut::LookLutAction::MoveSelectedLut(folder)) => {
++                if let Some(id) = app.develop.look_lut.as_ref().map(|look| look.id) {
++                    app.move_lut_to_folder(id, folder.as_deref());
++                }
++            }
+             None => {}
+         }
+     }
