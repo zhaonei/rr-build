@@ -1,0 +1,219 @@
+name: Build CalibRaw HEIF + LUT APK
+
+on:
+  push:
+    branches:
+      - calibraw-heif
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  android-apk:
+    name: Android APK (arm64-v8a, debug-signed)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out build recipes (this repo)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Check out CalibRaw source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: Duecki1/CalibRaw
+          ref: 554a208fc49c11315476b9b268e7c0160d02dd34
+          path: src
+
+      - name: Apply HEIF + LUT folder patches
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git -C src apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/calibraw-heif-lut.patch"
+          git -C src status --short
+
+      - name: Restore Android toolchains
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/android-sdk
+            ~/.gradle/wrapper
+            ~/.cargo/bin/cargo-ndk
+            ~/.cargo/bin/cargo-ndk-env
+            ~/.cargo/bin/cargo-ndk-runner
+            ~/.cargo/bin/cargo-ndk-test
+          key: calibraw-heif-android-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/Cargo.toml', 'src/Cargo.lock', 'src/rust-toolchain.toml', 'src/gradle/wrapper/gradle-wrapper.properties', 'src/scripts/bootstrap_download.py') }}-v1
+
+      - name: Restore Cargo, Gradle and native dependency caches
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/target
+            ~/.gradle/caches
+            ~/.gradle/notifications
+            src/android/.gradle
+            src/android/native
+          key: calibraw-heif-android-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/rust-toolchain.toml') }}-${{ hashFiles('src/Cargo.lock', 'src/Cargo.toml', 'src/crates/**/build.rs', 'src/android/build.gradle', 'src/android/app/build.gradle') }}
+          restore-keys: |
+            calibraw-heif-android-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/rust-toolchain.toml') }}-
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android and native build dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            build-essential ca-certificates clang curl libclang-dev \
+            libudev-dev pkg-config tar unzip zip
+
+      - name: Build arm64 Android APK
+        id: build_android_apk
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd src
+
+          bootstrap_download_verified() {
+            python3 scripts/bootstrap_download.py "$1" "$2" "$3"
+          }
+
+          mkdir -p android/native/downloads
+          if ! bootstrap_download_verified \
+            https://github.com/neovim/deps/raw/b9bf36eb31f27e8136d907da38fa23518927737e/opt/libiconv-1.17.tar.gz \
+            android/native/downloads/libiconv-1.17.tar.gz \
+            8f74213b56238c85a50a5329f77e06198771e70dd9a739779f4c02f65d971313; then
+            bootstrap_download_verified \
+              https://mirrors.edge.kernel.org/gnu/libiconv/libiconv-1.17.tar.gz \
+              android/native/downloads/libiconv-1.17.tar.gz \
+              8f74213b56238c85a50a5329f77e06198771e70dd9a739779f4c02f65d971313
+          fi
+
+          bootstrap_download_verified \
+            https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init \
+            /tmp/rustup-init \
+            https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init.sha256
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal \
+            --default-toolchain "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          source "$HOME/.cargo/env"
+          rustup target add aarch64-linux-android
+          if [ "$(cargo ndk --version 2>/dev/null || true)" != "cargo-ndk 4.1.2" ]; then
+            cargo install cargo-ndk --version 4.1.2 --locked
+          fi
+
+          build_metadata="$(cargo metadata --locked --no-deps --format-version 1)"
+          export CALIBRAW_ANDROID_COMPILE_SDK="$(printf '%s' "$build_metadata" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["android_compile_sdk"])')"
+          export CALIBRAW_ANDROID_BUILD_TOOLS_VERSION="$(printf '%s' "$build_metadata" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["android_build_tools_version"])')"
+          export CALIBRAW_ANDROID_NDK_VERSION="$(printf '%s' "$build_metadata" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["android_ndk_version"])')"
+          export CALIBRAW_ONNXRUNTIME_CMAKE_VERSION="$(printf '%s' "$build_metadata" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["android_onnxruntime_cmake_version"])')"
+
+          ANDROID_HOME="$HOME/android-sdk"
+          ANDROID_SDK_ROOT="$ANDROID_HOME"
+          ANDROID_CMAKE_VERSION="3.22.1"
+          export ANDROID_HOME ANDROID_SDK_ROOT ANDROID_CMAKE_VERSION
+
+          install_sdk_packages() {
+            local attempt
+            for attempt in 1 2 3 4; do
+              if sdkmanager \
+                "platform-tools" \
+                "platforms;android-$CALIBRAW_ANDROID_COMPILE_SDK" \
+                "build-tools;$CALIBRAW_ANDROID_BUILD_TOOLS_VERSION" \
+                "ndk;$CALIBRAW_ANDROID_NDK_VERSION" \
+                "cmake;$ANDROID_CMAKE_VERSION" \
+                "cmake;$CALIBRAW_ONNXRUNTIME_CMAKE_VERSION"; then
+                return 0
+              fi
+              echo "sdkmanager failed on attempt $attempt; retrying..." >&2
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            rm -rf /tmp/android-command-line-tools
+            mkdir -p "$ANDROID_HOME/cmdline-tools" /tmp/android-command-line-tools
+            ANDROID_CMDLINE_TOOLS_SHA512=b65e830d7655fb39cc9eee669806977f462c49375807ef2c6487fabcc9afdbc210465ce6a1e2429ff95c74ca519d1239daf9a403c30b8d0bdb7a0962af656c8e
+            bootstrap_download_verified \
+              https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip \
+              /tmp/android-command-line-tools.zip \
+              "sha512:$ANDROID_CMDLINE_TOOLS_SHA512"
+            unzip -q /tmp/android-command-line-tools.zip -d /tmp/android-command-line-tools
+            rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+            mv /tmp/android-command-line-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          fi
+
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          install_sdk_packages
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$CALIBRAW_ANDROID_NDK_VERSION"
+          export PATH="$ANDROID_HOME/cmake/$ANDROID_CMAKE_VERSION/bin:$PATH"
+
+          LIBCLANG_SO="$(find /usr/lib -path '*/llvm-*/lib/libclang.so*' -print -quit 2>/dev/null || true)"
+          if [ -n "$LIBCLANG_SO" ]; then
+            export LIBCLANG_PATH="$(dirname "$LIBCLANG_SO")"
+          fi
+
+          echo "==> Building staged libde265 + libheif for Android arm64-v8a"
+          bash "$GITHUB_WORKSPACE/scripts/build_heif.sh" "$PWD"
+
+          bash scripts/generate_licenses.sh
+          CALIBRAW_ALLOW_NO_LIBRAW=1 cargo check --locked --workspace
+          ./gradlew --version
+
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            -p android \
+            assembleDebug \
+            -PcalibrawAbis=arm64-v8a \
+            -PcalibrawVersionCode="${{ github.run_number }}"
+
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          "$ANDROID_HOME/build-tools/$CALIBRAW_ANDROID_BUILD_TOOLS_VERSION/apksigner" \
+            verify --verbose "$APK"
+          cargo xtask verify-android-16kb "$APK"
+
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/CalibRaw-HEIF-LUT-arm64-v8a-debug.apk"
+          sha256sum "$GITHUB_WORKSPACE/dist/CalibRaw-HEIF-LUT-arm64-v8a-debug.apk" \
+            > "$GITHUB_WORKSPACE/dist/CalibRaw-HEIF-LUT-arm64-v8a-debug.apk.sha256"
+          ls -lh "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CalibRaw-HEIF-LUT-arm64-v8a-debug
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Create GitHub Release with APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          TAG="calibraw-heif-lut-r${{ github.run_number }}"
+          APK="$GITHUB_WORKSPACE/dist/CalibRaw-HEIF-LUT-arm64-v8a-debug.apk"
+          gh release create "$TAG" "$APK" \
+            "$APK.sha256" \
+            --title "CalibRaw HEIF+LUT Android debug r${{ github.run_number }}" \
+            --notes "Debug-signed arm64-v8a CalibRaw build with Fujifilm X-M5 10-bit HEIF input, 8-bit export dither and single-level LUT folders. Built from CalibRaw commit 554a208fc49c11315476b9b268e7c0160d02dd34 plus this branch's patches." \
+            --prerelease
+          echo "APK_URL=https://github.com/${{ github.repository }}/releases/download/$TAG/CalibRaw-HEIF-LUT-arm64-v8a-debug.apk" >> "$GITHUB_STEP_SUMMARY"

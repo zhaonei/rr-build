@@ -1,0 +1,1922 @@
+diff --git a/android/app/src/main/java/de/duecki/calibraw/AndroidStorageContract.java b/android/app/src/main/java/de/duecki/calibraw/AndroidStorageContract.java
+index 1e39d19..a987613 100644
+--- a/android/app/src/main/java/de/duecki/calibraw/AndroidStorageContract.java
++++ b/android/app/src/main/java/de/duecki/calibraw/AndroidStorageContract.java
+@@ -43,7 +43,7 @@ final class AndroidStorageContract {
+             "nrw", "obm", "orf", "pef", "ptx", "pxn", "qtk", "raf", "raw", "rdc",
+             "rw2", "rwl", "rwz", "sr2", "srf", "srw", "sti", "tif", "tiff"));
+     private static final Set<String> RENDERED_IMAGE_SUFFIXES = new HashSet<>(Arrays.asList(
+-            "jpg", "jpeg", "jpe", "png"));
++            "jpg", "jpeg", "jpe", "png", "heic", "heif", "hif"));
+ 
+     private AndroidStorageContract() {}
+ 
+diff --git a/crates/calibraw-core/build.rs b/crates/calibraw-core/build.rs
+index 659238f..0d03046 100644
+--- a/crates/calibraw-core/build.rs
++++ b/crates/calibraw-core/build.rs
+@@ -17,18 +17,22 @@ fn main() {
+         "LIBRAW_NO_PKG_CONFIG",
+         "CALIBRAW_LIBRAW_ROOT",
+         "CALIBRAW_LENSFUN_ROOT",
++        "CALIBRAW_HEIF_ROOT",
+         "CALIBRAW_ALLOW_NO_LIBRAW",
++        "CALIBRAW_ALLOW_NO_HEIF",
+         "BINDGEN_EXTRA_CLANG_ARGS",
+     ] {
+         println!("cargo:rerun-if-env-changed={variable}");
+     }
+     println!("cargo:rustc-check-cfg=cfg(libraw_available)");
+     println!("cargo:rustc-check-cfg=cfg(lensfun_available)");
++    println!("cargo:rustc-check-cfg=cfg(heif_available)");
+ 
+     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+     if target_os == "android" {
+         configure_android_libraw(build_metadata.android_min_sdk);
+         configure_android_lensfun();
++        configure_android_heif();
+     } else if target_os == "ios" {
+         configure_ios_libraw();
+         configure_ios_lensfun();
+@@ -222,6 +226,44 @@ fn configure_android_libraw(android_min_sdk: u32) {
+     generate_bindings(&header, &[root.join("include")], Some(android_min_sdk));
+ }
+ 
++fn configure_android_heif() {
++    let target = std::env::var("TARGET").expect("Cargo did not set TARGET");
++    let abi =
++        android_abi(&target).unwrap_or_else(|| panic!("unsupported Android target: {target}"));
++    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
++    let root = std::env::var_os("CALIBRAW_HEIF_ROOT")
++        .map(PathBuf::from)
++        .unwrap_or_else(|| manifest_dir.join("../../android/native/heif").join(abi));
++    let header = root.join("include/libheif/heif.h");
++    let heif = root.join("lib/libheif.a");
++    let de265 = root.join("lib/libde265.a");
++    for path in [&header, &heif, &de265] {
++        println!("cargo:rerun-if-changed={}", path.display());
++    }
++    let allow_missing = std::env::var("CALIBRAW_ALLOW_NO_HEIF")
++        .is_ok_and(|value| matches!(value.as_str(), "1" | "true"));
++    if !header.is_file() || !heif.is_file() || !de265.is_file() {
++        if allow_missing {
++            println!(
++                "cargo:warning=Android HEIF support is absent at {}; HEIF import is disabled for this check",
++                root.display()
++            );
++            return;
++        }
++        panic!(
++            "Android HEIF support is not staged at {}. Build libde265 and libheif for {abi} and stage them under android/native/heif/{abi}.",
++            root.display()
++        );
++    }
++    println!(
++        "cargo:rustc-link-search=native={}",
++        root.join("lib").display()
++    );
++    println!("cargo:rustc-link-lib=static=heif");
++    println!("cargo:rustc-link-lib=static=de265");
++    println!("cargo:rustc-cfg=heif_available");
++}
++
+ fn configure_android_lensfun() {
+     let target = std::env::var("TARGET").expect("Cargo did not set TARGET");
+     let abi =
+diff --git a/crates/calibraw-core/src/luts.rs b/crates/calibraw-core/src/luts.rs
+index 19e3d36..c40e11b 100644
+--- a/crates/calibraw-core/src/luts.rs
++++ b/crates/calibraw-core/src/luts.rs
+@@ -14,7 +14,7 @@ pub use cube::{
+     parse_cube, CubeLut, CubeLutError, MAX_CUBE_FILE_BYTES, MAX_LUT_SIZE, MIN_LUT_SIZE,
+ };
+ pub use library::{
+-    lut_folder_for_settings, LutEntry, LutImport, LutLibrary, LutLibraryError, LutStore,
++    lut_folder_for_settings, LutEntry, LutFolder, LutImport, LutLibrary, LutLibraryError, LutStore,
+     MAX_LUT_NAME_CHARS,
+ };
+ 
+diff --git a/crates/calibraw-core/src/luts/library.rs b/crates/calibraw-core/src/luts/library.rs
+index 291d9df..c37d653 100644
+--- a/crates/calibraw-core/src/luts/library.rs
++++ b/crates/calibraw-core/src/luts/library.rs
+@@ -22,7 +22,10 @@ pub const MAX_LUT_NAME_CHARS: usize = 64;
+ const INDEX_FILE: &str = "luts.json";
+ const INDEX_FORMAT: &str = "CalibRaw LUT library";
+ /// Bump for every incompatible change to the index layout.
+-const INDEX_SCHEMA_VERSION: u32 = 1;
++const INDEX_SCHEMA_VERSION: u32 = 2;
++const fn expanded_default() -> bool {
++    true
++}
+ const MAX_INDEX_BYTES: u64 = 4 * 1024 * 1024;
+ /// Parsed LUTs kept for reuse. A 65-point LUT holds about 3.3 MB.
+ const CACHED_LUTS: usize = 8;
+@@ -43,6 +46,7 @@ pub enum LutLibraryError {
+     InvalidName(String),
+     InvalidIndex(String),
+     NotFound(LutId),
++    FolderNotFound(String),
+ }
+ 
+ impl fmt::Display for LutLibraryError {
+@@ -54,6 +58,7 @@ impl fmt::Display for LutLibraryError {
+                 formatter.write_str(message)
+             }
+             Self::NotFound(id) => write!(formatter, "LUT {id} is not in the LUT library"),
++            Self::FolderNotFound(id) => write!(formatter, "LUT folder {id} does not exist"),
+         }
+     }
+ }
+@@ -63,7 +68,7 @@ impl std::error::Error for LutLibraryError {
+         match self {
+             Self::Io(error) => Some(error),
+             Self::Cube(error) => Some(error),
+-            Self::InvalidName(_) | Self::InvalidIndex(_) | Self::NotFound(_) => None,
++            Self::InvalidName(_) | Self::InvalidIndex(_) | Self::NotFound(_) | Self::FolderNotFound(_) => None,
+         }
+     }
+ }
+@@ -87,6 +92,19 @@ pub struct LutEntry {
+     pub name: String,
+     /// Lattice points per axis.
+     pub size: u32,
++    /// The single-level folder the LUT belongs to; `None` is Uncategorized.
++    #[serde(default)]
++    pub folder: Option<String>,
++}
++
++/// A single-level LUT folder. `expanded` is persisted so the Develop card and
++/// Settings dialog reopen with the same groups open.
++#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
++pub struct LutFolder {
++    pub id: String,
++    pub name: String,
++    #[serde(default = "expanded_default")]
++    pub expanded: bool,
+ }
+ 
+ /// The result of [`LutLibrary::import`].
+@@ -102,6 +120,10 @@ struct IndexDocument {
+     format: String,
+     schema_version: u32,
+     luts: Vec<LutEntry>,
++    #[serde(default)]
++    folders: Vec<LutFolder>,
++    #[serde(default = "expanded_default")]
++    uncategorized_expanded: bool,
+ }
+ 
+ /// Loads library LUTs for rendering. Clones share one cache.
+@@ -208,16 +230,21 @@ pub struct LutLibrary {
+     store: LutStore,
+     /// Sorted by name, case-insensitively.
+     entries: Vec<LutEntry>,
++    /// Single-level folders, in the order the user created them.
++    folders: Vec<LutFolder>,
++    uncategorized_expanded: bool,
+ }
+ 
+ impl LutLibrary {
+     /// Opens the library in `folder`. A missing folder is an empty library.
+     pub fn open(folder: PathBuf) -> Result<Self, LutLibraryError> {
+-        let mut entries = read_index(&folder)?;
++        let (mut entries, folders, uncategorized_expanded) = read_index(&folder)?;
+         entries.retain(|entry| lut_path(&folder, entry.id).is_file());
+         let mut library = Self {
+             store: LutStore::new(folder),
+             entries,
++            folders,
++            uncategorized_expanded,
+         };
+         library.sort();
+         Ok(library)
+@@ -228,6 +255,8 @@ impl LutLibrary {
+         Self {
+             store: LutStore::new(folder),
+             entries: Vec::new(),
++            folders: Vec::new(),
++            uncategorized_expanded: true,
+         }
+     }
+ 
+@@ -243,10 +272,35 @@ impl LutLibrary {
+         self.entries.iter().find(|entry| entry.id == id)
+     }
+ 
++    pub fn folders(&self) -> &[LutFolder] {
++        &self.folders
++    }
++
++    pub fn folder(&self, id: &str) -> Option<&LutFolder> {
++        self.folders.iter().find(|folder| folder.id == id)
++    }
++
++    pub fn uncategorized_expanded(&self) -> bool {
++        self.uncategorized_expanded
++    }
++
+     /// Adds the `.cube` file `bytes` to the library. The name is the file's
+     /// `TITLE`, or else the stem of `file_name`, made unique in the library.
+     /// A file the library already holds is not added again.
+     pub fn import(&mut self, bytes: &[u8], file_name: &str) -> Result<LutImport, LutLibraryError> {
++        self.import_into(bytes, file_name, None)
++    }
++
++    /// Imports a `.cube` file into `folder`, or Uncategorized for `None`.
++    pub fn import_into(
++        &mut self,
++        bytes: &[u8],
++        file_name: &str,
++        folder: Option<&str>,
++    ) -> Result<LutImport, LutLibraryError> {
++        if let Some(folder) = folder.filter(|id| self.folder(id).is_none()) {
++            return Err(LutLibraryError::FolderNotFound(folder.to_owned()));
++        }
+         let lut = Arc::new(parse_cube(bytes)?);
+         if let Some(entry) = self.entry(lut.id()) {
+             return Ok(LutImport {
+@@ -267,6 +321,7 @@ impl LutLibrary {
+             id: lut.id(),
+             name: self.unique_name(&base),
+             size: lut.size(),
++            folder: folder.map(str::to_owned),
+         };
+         write_bytes_atomically(&lut_path(self.store.folder(), entry.id), bytes)?;
+         self.entries.push(entry.clone());
+@@ -278,12 +333,122 @@ impl LutLibrary {
+ 
+     /// Imports the `.cube` file at `path`, as [`Self::import`].
+     pub fn import_file(&mut self, path: &Path) -> Result<LutImport, LutLibraryError> {
++        self.import_file_into(path, None)
++    }
++
++    pub fn import_file_into(
++        &mut self,
++        path: &Path,
++        folder: Option<&str>,
++    ) -> Result<LutImport, LutLibraryError> {
+         let bytes = read_bounded(path, MAX_CUBE_FILE_BYTES)?;
+         let file_name = path
+             .file_name()
+             .map(|name| name.to_string_lossy())
+             .unwrap_or_default();
+-        self.import(&bytes, &file_name)
++        self.import_into(&bytes, &file_name, folder)
++    }
++
++    pub fn create_folder(&mut self, name: &str) -> Result<LutFolder, LutLibraryError> {
++        let name = normalize_name(name)?;
++        if self
++            .folders
++            .iter()
++            .any(|folder| same_name(&folder.name, &name))
++        {
++            return Err(LutLibraryError::InvalidName(format!(
++                "a LUT folder named \u{201c}{name}\u{201d} already exists"
++            )));
++        }
++        let id = self.next_folder_id();
++        let folder = LutFolder {
++            id,
++            name,
++            expanded: true,
++        };
++        self.folders.push(folder.clone());
++        self.write_index()?;
++        Ok(folder)
++    }
++
++    fn next_folder_id(&self) -> String {
++        (1u32..)
++            .map(|index| format!("folder-{index}"))
++            .find(|id| !self.folders.iter().any(|folder| &folder.id == id))
++            .unwrap_or_else(|| "folder-1".to_owned())
++    }
++
++    pub fn rename_folder(&mut self, id: &str, name: &str) -> Result<String, LutLibraryError> {
++        let name = normalize_name(name)?;
++        if self
++            .folders
++            .iter()
++            .any(|folder| folder.id != id && same_name(&folder.name, &name))
++        {
++            return Err(LutLibraryError::InvalidName(format!(
++                "a LUT folder named \u{201c}{name}\u{201d} already exists"
++            )));
++        }
++        let folder = self
++            .folders
++            .iter_mut()
++            .find(|folder| folder.id == id)
++            .ok_or_else(|| LutLibraryError::FolderNotFound(id.to_owned()))?;
++        folder.name = name.clone();
++        self.write_index()?;
++        Ok(name)
++    }
++
++    pub fn remove_folder(&mut self, id: &str) -> Result<(), LutLibraryError> {
++        let index = self
++            .folders
++            .iter()
++            .position(|folder| folder.id == id)
++            .ok_or_else(|| LutLibraryError::FolderNotFound(id.to_owned()))?;
++        self.folders.remove(index);
++        for entry in &mut self.entries {
++            if entry.folder.as_deref() == Some(id) {
++                entry.folder = None;
++            }
++        }
++        self.write_index()
++    }
++
++    pub fn set_folder_expanded(&mut self, id: &str, expanded: bool) -> Result<(), LutLibraryError> {
++        let folder = self
++            .folders
++            .iter_mut()
++            .find(|folder| folder.id == id)
++            .ok_or_else(|| LutLibraryError::FolderNotFound(id.to_owned()))?;
++        if folder.expanded == expanded {
++            return Ok(());
++        }
++        folder.expanded = expanded;
++        self.write_index()
++    }
++
++    pub fn set_uncategorized_expanded(&mut self, expanded: bool) -> Result<(), LutLibraryError> {
++        if self.uncategorized_expanded == expanded {
++            return Ok(());
++        }
++        self.uncategorized_expanded = expanded;
++        self.write_index()
++    }
++
++    pub fn move_lut(&mut self, id: LutId, folder: Option<&str>) -> Result<(), LutLibraryError> {
++        if let Some(folder) = folder.filter(|folder| self.folder(folder).is_none()) {
++            return Err(LutLibraryError::FolderNotFound(folder.to_owned()));
++        }
++        let entry = self
++            .entries
++            .iter_mut()
++            .find(|entry| entry.id == id)
++            .ok_or(LutLibraryError::NotFound(id))?;
++        if entry.folder.as_deref() == folder {
++            return Ok(());
++        }
++        entry.folder = folder.map(str::to_owned);
++        self.write_index()
+     }
+ 
+     /// Renames the LUT `id` and returns the name it got.
+@@ -361,6 +526,8 @@ impl LutLibrary {
+             format: INDEX_FORMAT.to_owned(),
+             schema_version: INDEX_SCHEMA_VERSION,
+             luts: self.entries.clone(),
++            folders: self.folders.clone(),
++            uncategorized_expanded: self.uncategorized_expanded,
+         };
+         let bytes = serde_json::to_vec_pretty(&document).map_err(|error| {
+             LutLibraryError::InvalidIndex(format!("could not encode the LUT list: {error}"))
+@@ -370,11 +537,13 @@ impl LutLibrary {
+     }
+ }
+ 
+-fn read_index(folder: &Path) -> Result<Vec<LutEntry>, LutLibraryError> {
++fn read_index(
++    folder: &Path,
++) -> Result<(Vec<LutEntry>, Vec<LutFolder>, bool), LutLibraryError> {
+     let bytes = match read_bounded(&folder.join(INDEX_FILE), MAX_INDEX_BYTES) {
+         Ok(bytes) => bytes,
+         Err(LutLibraryError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+-            return Ok(Vec::new())
++            return Ok((Vec::new(), Vec::new(), true))
+         }
+         Err(error) => return Err(error),
+     };
+@@ -386,20 +555,35 @@ fn read_index(folder: &Path) -> Result<Vec<LutEntry>, LutLibraryError> {
+             "the LUT list is not a CalibRaw LUT library".to_owned(),
+         ));
+     }
+-    if document.schema_version != INDEX_SCHEMA_VERSION {
++    if document.schema_version != 1 && document.schema_version != INDEX_SCHEMA_VERSION {
+         return Err(LutLibraryError::InvalidIndex(format!(
+             "LUT list schema {} is not supported",
+             document.schema_version
+         )));
+     }
++    let mut folders: Vec<LutFolder> = Vec::new();
++    for mut item in document.folders {
++        item.name = normalize_name(&item.name)?;
++        if item.id.is_empty() || folders.iter().any(|kept| kept.id == item.id) {
++            continue;
++        }
++        folders.push(item);
++    }
+     let mut entries = Vec::with_capacity(document.luts.len());
+     for mut entry in document.luts {
+         entry.name = normalize_name(&entry.name)?;
++        if entry
++            .folder
++            .as_deref()
++            .is_some_and(|id| !folders.iter().any(|folder| folder.id == id))
++        {
++            entry.folder = None;
++        }
+         if !entries.iter().any(|kept: &LutEntry| kept.id == entry.id) {
+             entries.push(entry);
+         }
+     }
+-    Ok(entries)
++    Ok((entries, folders, document.uncategorized_expanded))
+ }
+ 
+ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, LutLibraryError> {
+diff --git a/crates/calibraw-core/src/pipeline/heif_loader.rs b/crates/calibraw-core/src/pipeline/heif_loader.rs
+new file mode 100644
+index 0000000..7673f53
+--- /dev/null
++++ b/crates/calibraw-core/src/pipeline/heif_loader.rs
+@@ -0,0 +1,511 @@
++//! HEIF/HEIC (HEVC) still photos decoded through libheif + libde265 into the
++//! same scene-linear Rec.2020 raster path as rendered JPEG/PNG/TIFF photos.
++//!
++//! The pixels are decoded at their native 10/12/16-bit depth as interleaved
++//! 16-bit RGB and converted to `f32` here, so the 10-bit source never passes
++//! through an 8-bit buffer.
++
++use super::display_raster::{
++    encoded_rgb_to_scene_linear_rec2020, ensure_finite, scene_linear_thumbnail,
++    EncodedColorSpace, Primaries, Transfer,
++};
++use super::exif_metadata::ExifSummary;
++use super::raw_loader::{
++    validate_raw_dimensions, LoadedRaw, RawDisplayMetadata, RawThumbnail,
++};
++use anyhow::{anyhow, bail, Context, Result};
++use std::ffi::CString;
++use std::path::Path;
++
++#[cfg(target_os = "android")]
++const MAX_DECODE_BYTES: u64 = 768 * 1024 * 1024;
++#[cfg(not(target_os = "android"))]
++const MAX_DECODE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
++
++pub(super) fn load_heif_image(path: &Path) -> Result<LoadedRaw> {
++    #[cfg(heif_available)]
++    {
++        let decoded = decode(path)?;
++        let (width, height) = (decoded.width, decoded.height);
++        let rgb = into_scene_linear_rec2020(decoded, path)?;
++        let mut raw = LoadedRaw::from_scene_linear_rec2020(width, height, rgb)?;
++        ExifSummary::read_or_default(path).apply_to(&mut raw);
++        Ok(raw)
++    }
++    #[cfg(not(heif_available))]
++    {
++        let _ = path;
++        bail!("HEIF/HEIC support was not compiled into this build")
++    }
++}
++
++pub(super) fn load_heif_thumbnail(path: &Path, maximum_edge: u32) -> Result<RawThumbnail> {
++    anyhow::ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
++    #[cfg(heif_available)]
++    {
++        let decoded = decode(path)?;
++        let (width, height) = (decoded.width, decoded.height);
++        let rgb = into_scene_linear_rec2020(decoded, path)?;
++        let image = image::DynamicImage::ImageRgb32F(
++            image::Rgb32FImage::from_raw(width, height, rgb)
++                .ok_or_else(|| anyhow!("HEIF RGB buffer size does not match its dimensions"))?,
++        );
++        let image = crate::thumbnail_cache::downscale_to_fit(image, maximum_edge);
++        let (width, height) = (image.width(), image.height());
++        Ok(scene_linear_thumbnail(
++            width,
++            height,
++            &image.into_rgb32f().into_raw(),
++            true,
++        ))
++    }
++    #[cfg(not(heif_available))]
++    {
++        let _ = (path, maximum_edge);
++        bail!("HEIF/HEIC support was not compiled into this build")
++    }
++}
++
++pub(super) fn load_heif_display_metadata(path: &Path) -> Result<RawDisplayMetadata> {
++    #[cfg(heif_available)]
++    {
++        let (width, height) = dimensions(path)?;
++        Ok(ExifSummary::read_or_default(path).display_metadata([width, height]))
++    }
++    #[cfg(not(heif_available))]
++    {
++        let _ = path;
++        bail!("HEIF/HEIC support was not compiled into this build")
++    }
++}
++
++#[cfg(heif_available)]
++struct DecodedHeif {
++    width: u32,
++    height: u32,
++    rgb: Vec<f32>,
++    icc: Option<Vec<u8>>,
++    nclx: Option<(u16, u16)>,
++}
++
++#[cfg(heif_available)]
++fn into_scene_linear_rec2020(decoded: DecodedHeif, path: &Path) -> Result<Vec<f32>> {
++    let DecodedHeif {
++        mut rgb,
++        icc,
++        nclx,
++        ..
++    } = decoded;
++    let coded = nclx.map_or(EncodedColorSpace::SRGB, |(primaries, transfer)| {
++        let primaries = Primaries::from_h273(primaries).unwrap_or_else(|| {
++            log::warn!(
++                "HEIF {} uses unsupported colour primaries {primaries}; assuming sRGB",
++                path.display()
++            );
++            Primaries::Srgb
++        });
++        let transfer = Transfer::from_h273(transfer).unwrap_or_else(|| {
++            log::warn!(
++                "HEIF {} uses unsupported transfer characteristics {transfer}; assuming sRGB",
++                path.display()
++            );
++            Transfer::Srgb
++        });
++        EncodedColorSpace::Coded {
++            primaries,
++            transfer,
++        }
++    });
++    if let Some(icc) = icc.as_deref() {
++        match encoded_rgb_to_scene_linear_rec2020(&mut rgb, EncodedColorSpace::Icc(icc)) {
++            Ok(()) => {
++                ensure_finite(&rgb)?;
++                return Ok(rgb);
++            }
++            Err(error) => {
++                log::warn!(
++                    "embedded ICC profile in {} is not supported; using HEIF nclx colour information: {error:#}",
++                    path.display()
++                );
++            }
++        }
++    }
++    encoded_rgb_to_scene_linear_rec2020(&mut rgb, coded)?;
++    ensure_finite(&rgb)?;
++    Ok(rgb)
++}
++
++#[cfg(heif_available)]
++mod ffi {
++    use super::*;
++    use std::ffi::c_void;
++    use std::os::raw::{c_char, c_int};
++
++    pub(super) enum heif_context {}
++    pub(super) enum heif_image_handle {}
++    pub(super) enum heif_image {}
++
++    #[repr(C)]
++    #[derive(Clone, Copy)]
++    pub(super) struct HeifError {
++        pub code: c_int,
++        pub subcode: c_int,
++        pub message: *const c_char,
++    }
++
++    #[repr(C)]
++    pub(super) struct HeifNclx {
++        pub version: u8,
++        pub color_primaries: c_int,
++        pub transfer_characteristics: c_int,
++        pub matrix_coefficients: c_int,
++        pub full_range_flag: u8,
++        pub color_primary_red_x: f32,
++        pub color_primary_red_y: f32,
++        pub color_primary_green_x: f32,
++        pub color_primary_green_y: f32,
++        pub color_primary_blue_x: f32,
++        pub color_primary_blue_y: f32,
++        pub color_primary_white_x: f32,
++        pub color_primary_white_y: f32,
++    }
++
++    #[repr(C)]
++    pub(super) struct HeifColorConversionOptions {
++        pub version: u8,
++        pub preferred_chroma_downsampling_algorithm: c_int,
++        pub preferred_chroma_upsampling_algorithm: c_int,
++        pub only_use_preferred_chroma_algorithm: u8,
++    }
++
++    #[repr(C)]
++    pub(super) struct HeifDecodingOptions {
++        pub version: u8,
++        pub ignore_transformations: u8,
++        pub start_progress: *const c_void,
++        pub on_progress: *const c_void,
++        pub end_progress: *const c_void,
++        pub progress_user_data: *mut c_void,
++        pub convert_hdr_to_8bit: u8,
++        pub strict_decoding: u8,
++        pub decoder_id: *const c_char,
++        pub color_conversion_options: HeifColorConversionOptions,
++        pub cancel_decoding: *const c_void,
++        pub color_conversion_options_ext: *mut c_void,
++        pub ignore_sequence_editlist: c_int,
++        pub output_image_nclx_profile: *mut HeifNclx,
++        pub num_library_threads: c_int,
++        pub num_codec_threads: c_int,
++        pub autocorrect_broken_input: u8,
++        pub output_image_nclx_profile_passthrough: u8,
++    }
++
++    extern "C" {
++        pub fn heif_init(params: *mut c_void) -> HeifError;
++        pub fn heif_deinit();
++        pub fn heif_context_alloc() -> *mut heif_context;
++        pub fn heif_context_free(ctx: *mut heif_context);
++        pub fn heif_context_read_from_file(
++            ctx: *mut heif_context,
++            filename: *const c_char,
++            options: *const c_void,
++        ) -> HeifError;
++        pub fn heif_context_get_primary_image_handle(
++            ctx: *mut heif_context,
++            out: *mut *mut heif_image_handle,
++        ) -> HeifError;
++        pub fn heif_image_handle_get_width(handle: *const heif_image_handle) -> c_int;
++        pub fn heif_image_handle_get_height(handle: *const heif_image_handle) -> c_int;
++        pub fn heif_image_handle_release(handle: *const heif_image_handle);
++        pub fn heif_decoding_options_alloc() -> *mut HeifDecodingOptions;
++        pub fn heif_decoding_options_free(options: *mut HeifDecodingOptions);
++        pub fn heif_decode_image(
++            handle: *const heif_image_handle,
++            out: *mut *mut heif_image,
++            colorspace: c_int,
++            chroma: c_int,
++            options: *const HeifDecodingOptions,
++        ) -> HeifError;
++        pub fn heif_image_release(image: *const heif_image);
++        pub fn heif_image_get_width(image: *const heif_image, channel: c_int) -> c_int;
++        pub fn heif_image_get_height(image: *const heif_image, channel: c_int) -> c_int;
++        pub fn heif_image_get_bits_per_pixel_range(
++            image: *const heif_image,
++            channel: c_int,
++        ) -> c_int;
++        pub fn heif_image_get_plane_readonly2(
++            image: *const heif_image,
++            channel: c_int,
++            out_stride: *mut usize,
++        ) -> *const u8;
++        pub fn heif_image_get_raw_color_profile_size(image: *const heif_image) -> usize;
++        pub fn heif_image_get_raw_color_profile(
++            image: *const heif_image,
++            out_data: *mut c_void,
++        ) -> HeifError;
++        pub fn heif_image_get_nclx_color_profile(
++            image: *const heif_image,
++            out_data: *mut *mut HeifNclx,
++        ) -> HeifError;
++        pub fn heif_nclx_color_profile_free(profile: *mut HeifNclx);
++    }
++}
++
++#[cfg(heif_available)]
++use ffi::*;
++
++#[cfg(heif_available)]
++const HEIF_COLORSPACE_RGB: i32 = 1;
++#[cfg(heif_available)]
++const HEIF_CHROMA_INTERLEAVED_RRGGBB_LE: i32 = 14;
++#[cfg(heif_available)]
++const HEIF_CHANNEL_INTERLEAVED: i32 = 10;
++
++#[cfg(heif_available)]
++struct InitGuard;
++#[cfg(heif_available)]
++impl Drop for InitGuard {
++    fn drop(&mut self) {
++        unsafe { heif_deinit() };
++    }
++}
++
++#[cfg(heif_available)]
++struct ContextGuard(*mut heif_context);
++#[cfg(heif_available)]
++impl Drop for ContextGuard {
++    fn drop(&mut self) {
++        unsafe { heif_context_free(self.0) };
++    }
++}
++
++#[cfg(heif_available)]
++struct HandleGuard(*mut heif_image_handle);
++#[cfg(heif_available)]
++impl Drop for HandleGuard {
++    fn drop(&mut self) {
++        unsafe { heif_image_handle_release(self.0) };
++    }
++}
++
++#[cfg(heif_available)]
++struct ImageGuard(*mut heif_image);
++#[cfg(heif_available)]
++impl Drop for ImageGuard {
++    fn drop(&mut self) {
++        unsafe { heif_image_release(self.0) };
++    }
++}
++
++#[cfg(heif_available)]
++fn check_error(error: HeifError, what: &str) -> Result<()> {
++    if error.code == 0 {
++        return Ok(());
++    }
++    let message = if error.message.is_null() {
++        format!("HEIF error {}", error.code)
++    } else {
++        unsafe { std::ffi::CStr::from_ptr(error.message) }
++            .to_string_lossy()
++            .into_owned()
++    };
++    bail!("{what}: {message} (code {}, subcode {})", error.code, error.subcode)
++}
++
++#[cfg(heif_available)]
++fn path_to_cstring(path: &Path) -> Result<CString> {
++    #[cfg(unix)]
++    {
++        use std::os::unix::ffi::OsStrExt;
++        CString::new(path.as_os_str().as_bytes())
++            .map_err(|_| anyhow!("HEIF path contains an interior NUL byte"))
++    }
++    #[cfg(not(unix))]
++    {
++        let text = path
++            .to_str()
++            .ok_or_else(|| anyhow!("HEIF path is not valid UTF-8"))?;
++        CString::new(text).map_err(|_| anyhow!("HEIF path contains an interior NUL byte"))
++    }
++}
++
++#[cfg(heif_available)]
++unsafe fn open_handle(
++    path: &Path,
++) -> Result<(InitGuard, *mut heif_context, *mut heif_image_handle)> {
++    let init = heif_init(std::ptr::null_mut());
++    check_error(init, "initialise libheif")?;
++    let init_guard = InitGuard;
++    let context = heif_context_alloc();
++    if context.is_null() {
++        bail!("libheif could not allocate a context");
++    }
++    let c_path = path_to_cstring(path)?;
++    let read = heif_context_read_from_file(context, c_path.as_ptr(), std::ptr::null());
++    if let Err(error) = check_error(read, "read HEIF file") {
++        heif_context_free(context);
++        return Err(error);
++    }
++    let mut handle = std::ptr::null_mut();
++    let primary = heif_context_get_primary_image_handle(context, &mut handle);
++    if let Err(error) = check_error(primary, "read HEIF primary image") {
++        heif_context_free(context);
++        return Err(error);
++    }
++    if handle.is_null() {
++        heif_context_free(context);
++        bail!("HEIF file has no primary image");
++    }
++    Ok((init_guard, context, handle))
++}
++
++#[cfg(heif_available)]
++fn dimensions(path: &Path) -> Result<(u32, u32)> {
++    unsafe {
++        let (_init, context, handle) = open_handle(path)?;
++        let _context = ContextGuard(context);
++        let _handle = HandleGuard(handle);
++        let width = heif_image_handle_get_width(handle);
++        let height = heif_image_handle_get_height(handle);
++        if width <= 0 || height <= 0 {
++            bail!("HEIF image has invalid dimensions {width}x{height}");
++        }
++        let (width, height) = (width as u32, height as u32);
++        validate_raw_dimensions(width, height)?;
++        Ok((width, height))
++    }
++}
++
++#[cfg(heif_available)]
++fn decode(path: &Path) -> Result<DecodedHeif> {
++    unsafe {
++        let (_init, context, handle) = open_handle(path)?;
++        let _context = ContextGuard(context);
++        let _handle = HandleGuard(handle);
++
++        let options = heif_decoding_options_alloc();
++        if options.is_null() {
++            bail!("libheif could not allocate decoding options");
++        }
++        let decoded = {
++            struct OptionsGuard(*mut HeifDecodingOptions);
++            impl Drop for OptionsGuard {
++                fn drop(&mut self) {
++                    unsafe { heif_decoding_options_free(self.0) };
++                }
++            }
++            let guard = OptionsGuard(options);
++            let opts = &mut *options;
++            opts.ignore_transformations = 0;
++            opts.convert_hdr_to_8bit = 0;
++            opts.color_conversion_options.version = 1;
++            opts.color_conversion_options.preferred_chroma_downsampling_algorithm = 2;
++            opts.color_conversion_options.preferred_chroma_upsampling_algorithm = 2;
++            opts.color_conversion_options.only_use_preferred_chroma_algorithm = 1;
++            if opts.version >= 10 {
++                opts.output_image_nclx_profile_passthrough = 1;
++            }
++
++            let mut image = std::ptr::null_mut();
++            let decode = heif_decode_image(
++                handle,
++                &mut image,
++                HEIF_COLORSPACE_RGB,
++                HEIF_CHROMA_INTERLEAVED_RRGGBB_LE,
++                guard.0,
++            );
++            check_error(decode, "decode HEIF image")?;
++            if image.is_null() {
++                bail!("libheif returned no image");
++            }
++            drop(guard);
++            let _image = ImageGuard(image);
++
++            let width = heif_image_get_width(image, HEIF_CHANNEL_INTERLEAVED);
++            let height = heif_image_get_height(image, HEIF_CHANNEL_INTERLEAVED);
++            if width <= 0 || height <= 0 {
++                bail!("decoded HEIF image has invalid dimensions {width}x{height}");
++            }
++            let width = width as u32;
++            let height = height as u32;
++            validate_raw_dimensions(width, height)?;
++            let predicted = u64::from(width)
++                .checked_mul(u64::from(height))
++                .and_then(|pixels| pixels.checked_mul(6 + 12))
++                .context("HEIF decoded size overflow")?;
++            anyhow::ensure!(
++                predicted <= MAX_DECODE_BYTES,
++                "HEIF image {width}x{height} requires too much decoded memory"
++            );
++
++            let bits = heif_image_get_bits_per_pixel_range(image, HEIF_CHANNEL_INTERLEAVED);
++            let bits = if (8..=16).contains(&bits) { bits } else { 8 };
++            let max_code = ((1u32 << bits) - 1) as f32;
++
++            let mut stride = 0usize;
++            let plane = heif_image_get_plane_readonly2(image, HEIF_CHANNEL_INTERLEAVED, &mut stride);
++            if plane.is_null() {
++                bail!("libheif returned no RGB plane");
++            }
++            let row_bytes = width as usize * 6;
++            anyhow::ensure!(
++                stride >= row_bytes,
++                "HEIF RGB stride {stride} is smaller than a row of {row_bytes} bytes"
++            );
++            let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
++            for y in 0..height as usize {
++                let row = std::slice::from_raw_parts(plane.add(y * stride), row_bytes);
++                for pixel in row.chunks_exact(6) {
++                    let r = u16::from_le_bytes([pixel[0], pixel[1]]) as f32 / max_code;
++                    let g = u16::from_le_bytes([pixel[2], pixel[3]]) as f32 / max_code;
++                    let b = u16::from_le_bytes([pixel[4], pixel[5]]) as f32 / max_code;
++                    rgb.extend_from_slice(&[r, g, b]);
++                }
++            }
++
++            let icc_size = heif_image_get_raw_color_profile_size(image);
++            let icc = if icc_size > 0 {
++                let mut bytes = vec![0u8; icc_size];
++                let error = heif_image_get_raw_color_profile(
++                    image,
++                    bytes.as_mut_ptr() as *mut std::ffi::c_void,
++                );
++                if error.code == 0 {
++                    Some(bytes)
++                } else {
++                    log::warn!(
++                        "could not read ICC profile from HEIF {}: code {}",
++                        path.display(),
++                        error.code
++                    );
++                    None
++                }
++            } else {
++                None
++            };
++
++            let mut nclx_ptr = std::ptr::null_mut();
++            let nclx_error = heif_image_get_nclx_color_profile(image, &mut nclx_ptr);
++            let nclx = if nclx_error.code == 0 && !nclx_ptr.is_null() {
++                let profile = &*nclx_ptr;
++                let value = (
++                    profile.color_primaries.clamp(0, u16::MAX as i32) as u16,
++                    profile.transfer_characteristics.clamp(0, u16::MAX as i32) as u16,
++                );
++                heif_nclx_color_profile_free(nclx_ptr);
++                Some(value)
++            } else {
++                None
++            };
++
++            Ok(DecodedHeif {
++                width,
++                height,
++                rgb,
++                icc,
++                nclx,
++            })
++        };
++        decoded
++    }
++}
+diff --git a/crates/calibraw-core/src/pipeline/mod.rs b/crates/calibraw-core/src/pipeline/mod.rs
+index c5b62dc..e29a062 100644
+--- a/crates/calibraw-core/src/pipeline/mod.rs
++++ b/crates/calibraw-core/src/pipeline/mod.rs
+@@ -32,6 +32,7 @@ pub mod processing;
+ mod pyramid;
+ pub mod raw_loader;
+ pub mod remove;
++mod heif_loader;
+ mod rendered_loader;
+ mod scene_depth;
+ pub use scene_depth::{DepthSelectionMap, DisparityMap, SceneCamera, SceneDepth};
+diff --git a/crates/calibraw-core/src/pipeline/rendered_loader.rs b/crates/calibraw-core/src/pipeline/rendered_loader.rs
+index 93e9526..02142f9 100644
+--- a/crates/calibraw-core/src/pipeline/rendered_loader.rs
++++ b/crates/calibraw-core/src/pipeline/rendered_loader.rs
+@@ -29,6 +29,9 @@ const MAX_DECODE_BYTES: u64 = 768 * 1024 * 1024;
+ const MAX_DECODE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+ 
+ pub(super) fn load_rendered_image(path: &Path, format: RenderedImageFormat) -> Result<LoadedRaw> {
++    if format == RenderedImageFormat::Heif {
++        return super::heif_loader::load_heif_image(path);
++    }
+     let decoded = decode(path, format)?;
+     let (width, height) = (decoded.pixels.width(), decoded.pixels.height());
+     let rgb = decoded.into_scene_linear_rec2020(path)?;
+@@ -43,6 +46,9 @@ pub(super) fn load_rendered_thumbnail(
+     maximum_edge: u32,
+ ) -> Result<RawThumbnail> {
+     anyhow::ensure!(maximum_edge > 0, "thumbnail edge must be non-zero");
++    if format == RenderedImageFormat::Heif {
++        return super::heif_loader::load_heif_thumbnail(path, maximum_edge);
++    }
+     let decoded = decode(path, format)?;
+     let pixels = &decoded.pixels;
+     let size = thumbnail_dimensions(pixels.width(), pixels.height(), maximum_edge);
+@@ -63,6 +69,9 @@ pub(super) fn load_rendered_display_metadata(
+     path: &Path,
+     format: RenderedImageFormat,
+ ) -> Result<RawDisplayMetadata> {
++    if format == RenderedImageFormat::Heif {
++        return super::heif_loader::load_heif_display_metadata(path);
++    }
+     let mut decoder = open_decoder(path, format)?;
+     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+     let dimensions = oriented_dimensions(decoder.dimensions(), orientation);
+@@ -241,6 +250,7 @@ fn open_decoder(path: &Path, format: RenderedImageFormat) -> Result<impl ImageDe
+     let image_format = match format {
+         RenderedImageFormat::Jpeg => ImageFormat::Jpeg,
+         RenderedImageFormat::Png => ImageFormat::Png,
++        RenderedImageFormat::Heif => return Err(anyhow!("HEIF is decoded by the libheif loader")),
+     };
+     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+     let mut reader = image::ImageReader::with_format(BufReader::new(file), image_format);
+diff --git a/crates/calibraw-core/src/pipeline/source_format.rs b/crates/calibraw-core/src/pipeline/source_format.rs
+index 59c136e..fa7c8a1 100644
+--- a/crates/calibraw-core/src/pipeline/source_format.rs
++++ b/crates/calibraw-core/src/pipeline/source_format.rs
+@@ -11,10 +11,12 @@ use std::path::Path;
+ pub enum RenderedImageFormat {
+     Jpeg,
+     Png,
++    Heif,
+ }
+ 
+ /// Rendered-image extensions accepted next to [`super::SUPPORTED_RAW_EXTENSIONS`].
+-pub const SUPPORTED_RENDERED_EXTENSIONS: &[&str] = &["jpg", "jpeg", "jpe", "png"];
++pub const SUPPORTED_RENDERED_EXTENSIONS: &[&str] =
++    &["jpg", "jpeg", "jpe", "png", "heic", "heif", "hif"];
+ 
+ const SNIFF_BYTES: usize = 64;
+ 
+@@ -24,6 +26,7 @@ impl RenderedImageFormat {
+         match self {
+             Self::Jpeg => "JPEG",
+             Self::Png => "PNG",
++            Self::Heif => "HEIF",
+         }
+     }
+ 
+@@ -32,6 +35,7 @@ impl RenderedImageFormat {
+         match extension.as_str() {
+             "jpg" | "jpeg" | "jpe" => Some(Self::Jpeg),
+             "png" => Some(Self::Png),
++            "heic" | "heif" | "hif" => Some(Self::Heif),
+             _ => None,
+         }
+     }
+@@ -48,9 +52,37 @@ impl RenderedImageFormat {
+         if header.starts_with(&[0xFF, 0xD8, 0xFF]) {
+             return Some(Self::Jpeg);
+         }
+-        header
+-            .starts_with(b"\x89PNG\r\n\x1a\n")
+-            .then_some(Self::Png)
++        if header.starts_with(b"\x89PNG\r\n\x1a\n") {
++            return Some(Self::Png);
++        }
++        if header.len() >= 16 && &header[4..8] == b"ftyp" {
++            let brand = &header[8..12];
++            let compatible = header[16..]
++                .chunks_exact(4)
++                .map(|chunk| &chunk[..4]);
++            let has = |wanted: &[u8; 4]| {
++                brand == wanted || compatible.clone().any(|candidate| candidate == wanted)
++            };
++            if has(b"heic")
++                || has(b"heix")
++                || has(b"hevc")
++                || has(b"hevx")
++                || has(b"heim")
++                || has(b"heis")
++                || has(b"hevm")
++                || has(b"hevs")
++            {
++                return Some(Self::Heif);
++            }
++            if (brand == b"mif1" || brand == b"msf1")
++                && !compatible.clone().any(|candidate| {
++                    candidate == b"avif" || candidate == b"avis"
++                })
++            {
++                return Some(Self::Heif);
++            }
++        }
++        None
+     }
+ 
+     /// Decides whether `path` should be decoded as a rendered image.
+diff --git a/crates/calibraw-gpu/src/pipeline/export/rows.rs b/crates/calibraw-gpu/src/pipeline/export/rows.rs
+index 88ad6f7..0b767c3 100644
+--- a/crates/calibraw-gpu/src/pipeline/export/rows.rs
++++ b/crates/calibraw-gpu/src/pipeline/export/rows.rs
+@@ -171,6 +171,25 @@ pub(super) fn encode_output_row(
+ /// Appends `device`, encoded output RGB in `[0, 1]`, to `encoded` as one pixel of an integer
+ /// `row_format`; opaque alpha where it has one. A float row holds linear light, not device
+ /// values, and gets nothing.
++fn dither_triangular(x: u32, y: u32, channel: u32) -> f32 {
++    let mut a = x
++        .wrapping_mul(1973)
++        .wrapping_add(y.wrapping_mul(9277))
++        .wrapping_add(channel.wrapping_mul(26699));
++    a = (a ^ (a >> 13)).wrapping_mul(1_274_126_177);
++    a ^= a >> 16;
++    let mut b = x
++        .wrapping_mul(26699)
++        .wrapping_add(y.wrapping_mul(1973))
++        .wrapping_add(channel.wrapping_mul(9277))
++        .wrapping_add(12345);
++    b = (b ^ (b >> 13)).wrapping_mul(1_274_126_177);
++    b ^= b >> 16;
++    let n1 = f32::from((a & 0xffff) as u16) / 65535.0;
++    let n2 = f32::from((b & 0xffff) as u16) / 65535.0;
++    (n1 + n2 - 1.0) / 255.0
++}
++
+ pub(super) fn push_device_pixel(
+     encoded: &mut Vec<u8>,
+     device: [f32; 3],
+@@ -178,8 +197,10 @@ pub(super) fn push_device_pixel(
+ ) {
+     match row_format {
+         ExportRowFormat::Rgb8 | ExportRowFormat::Rgba8 => {
+-            for value in device {
+-                encoded.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
++            let x = (encoded.len() / row_format.bytes_per_pixel()) as u32;
++            for (channel, value) in device.into_iter().enumerate() {
++                let dither = dither_triangular(x, 0, channel as u32);
++                encoded.push(((value + dither).clamp(0.0, 1.0) * 255.0).round() as u8);
+             }
+             if row_format == ExportRowFormat::Rgba8 {
+                 encoded.push(255);
+diff --git a/crates/calibraw-gpu/src/shaders/output_finish.wgsl b/crates/calibraw-gpu/src/shaders/output_finish.wgsl
+index b4cfc94..580af7f 100644
+--- a/crates/calibraw-gpu/src/shaders/output_finish.wgsl
++++ b/crates/calibraw-gpu/src/shaders/output_finish.wgsl
+@@ -108,6 +108,20 @@ fn sharpen_gain(c: f32, l: f32, r: f32, u: f32, d: f32) -> f32 {
+     return clamp(target_luma / c, 0.78, 1.28);
+ }
+ 
++// Deterministic triangular dither in [-1, 1] LSB for 8-bit output, keyed by
++// pixel position and channel so previews/exports never shimmer.
++fn dither_triangular(x: u32, y: u32, channel: u32) -> f32 {
++    var a = x * 1973u + y * 9277u + channel * 26699u;
++    a = (a ^ (a >> 13u)) * 1274126177u;
++    a = a ^ (a >> 16u);
++    var b = x * 26699u + y * 1973u + channel * 9277u + 12345u;
++    b = (b ^ (b >> 13u)) * 1274126177u;
++    b = b ^ (b >> 16u);
++    let n1 = f32(a & 0xffffu) / 65535.0;
++    let n2 = f32(b & 0xffffu) / 65535.0;
++    return (n1 + n2 - 1.0) / 255.0;
++}
++
+ // Rust's f32::round, which `encode_output_row` quantizes with: halves away from zero
+ // (WGSL's round() takes halves to even).
+ fn round_half_away(value: f32) -> f32 {
+@@ -175,10 +189,16 @@ fn finish_rows(@builtin(global_invocation_id) id: vec3<u32>) {
+         finished[pixel * 2u] = samples.x | (samples.y << 16u);
+         finished[pixel * 2u + 1u] = samples.z | (0xffffu << 16u);
+     } else {
++        let dither = vec3<f32>(
++            dither_triangular(x, y, 0u),
++            dither_triangular(x, y, 1u),
++            dither_triangular(x, y, 2u),
++        );
++        let dithered = clamp(encoded + dither, vec3<f32>(0.0), vec3<f32>(1.0));
+         let samples = vec3<u32>(
+-            u32(round_half_away(encoded.x * 255.0)),
+-            u32(round_half_away(encoded.y * 255.0)),
+-            u32(round_half_away(encoded.z * 255.0)),
++            u32(round_half_away(dithered.x * 255.0)),
++            u32(round_half_away(dithered.y * 255.0)),
++            u32(round_half_away(dithered.z * 255.0)),
+         );
+         finished[pixel] = samples.x | (samples.y << 8u) | (samples.z << 16u) | (0xffu << 24u);
+     }
+diff --git a/crates/calibraw-ui/src/app/luts.rs b/crates/calibraw-ui/src/app/luts.rs
+index e2bdab9..2d22829 100644
+--- a/crates/calibraw-ui/src/app/luts.rs
++++ b/crates/calibraw-ui/src/app/luts.rs
+@@ -12,7 +12,7 @@ use super::*;
+ use crate::app::hover_preview::HoverPreview;
+ use crate::i18n::{tr, tr_fmt};
+ use crate::luts::{
+-    CubeLut, LookLut, LutEntry, LutId, LutLibrary, LutLibraryError, LutStore, ResolvedLook,
++    CubeLut, LookLut, LutEntry, LutFolder, LutId, LutLibrary, LutLibraryError, LutStore, ResolvedLook,
+ };
+ use crate::pipeline::CardSwitch;
+ 
+@@ -39,6 +39,12 @@ pub(crate) struct LutState {
+     pub(crate) pending_remove: Option<LutId>,
+     /// The LUT being renamed in Settings.
+     pub(crate) rename: Option<LutRename>,
++    /// The folder name typed in the Settings dialog's new-folder field.
++    pub(crate) new_folder_name: String,
++    /// The folder being renamed in Settings.
++    pub(crate) rename_folder: Option<LutFolderRename>,
++    /// The folder new imports are placed in; `None` is Uncategorized.
++    pub(crate) import_folder: Option<String>,
+     /// The LUT the preview last could not upload, reported once.
+     reported_upload_failure: Option<LutId>,
+     /// The row of the Develop card's list the pointer rests on.
+@@ -59,6 +65,12 @@ pub(crate) struct LutRename {
+     pub(crate) focus_requested: bool,
+ }
+ 
++/// The folder being renamed in Settings.
++pub(crate) struct LutFolderRename {
++    pub(crate) id: String,
++    pub(crate) name: String,
++}
++
+ struct LutTableLoad {
+     id: LutId,
+     receiver: mpsc::Receiver<Result<Arc<CubeLut>, LutLibraryError>>,
+@@ -125,15 +137,74 @@ impl LutState {
+         self.library.as_ref()?.entry(id)
+     }
+ 
++    pub(crate) fn folders(&self) -> &[LutFolder] {
++        self.library.as_ref().map_or(&[], LutLibrary::folders)
++    }
++
++    pub(crate) fn folder(&self, id: &str) -> Option<&LutFolder> {
++        self.library.as_ref()?.folder(id)
++    }
++
++    pub(crate) fn uncategorized_expanded(&self) -> bool {
++        self.library
++            .as_ref()
++            .is_none_or(LutLibrary::uncategorized_expanded)
++    }
++
++    pub(crate) fn create_folder(&mut self, name: &str) -> Result<LutFolder, String> {
++        self.library
++            .as_mut()
++            .ok_or_else(|| tr("the LUT library is not available").to_owned())?
++            .create_folder(name)
++            .map_err(|error| error.to_string())
++    }
++
++    pub(crate) fn rename_folder(&mut self, id: &str, name: &str) -> Result<String, String> {
++        self.library
++            .as_mut()
++            .ok_or_else(|| tr("the LUT library is not available").to_owned())?
++            .rename_folder(id, name)
++            .map_err(|error| error.to_string())
++    }
++
++    pub(crate) fn remove_folder(&mut self, id: &str) -> Result<(), String> {
++        self.library
++            .as_mut()
++            .ok_or_else(|| tr("the LUT library is not available").to_owned())?
++            .remove_folder(id)
++            .map_err(|error| error.to_string())
++    }
++
++    pub(crate) fn set_folder_expanded(&mut self, id: &str, expanded: bool) {
++        if let Some(library) = self.library.as_mut() {
++            let _ = library.set_folder_expanded(id, expanded);
++        }
++    }
++
++    pub(crate) fn set_uncategorized_expanded(&mut self, expanded: bool) {
++        if let Some(library) = self.library.as_mut() {
++            let _ = library.set_uncategorized_expanded(expanded);
++        }
++    }
++
++    pub(crate) fn move_lut(&mut self, id: LutId, folder: Option<&str>) -> Result<(), String> {
++        self.library
++            .as_mut()
++            .ok_or_else(|| tr("the LUT library is not available").to_owned())?
++            .move_lut(id, folder)
++            .map_err(|error| error.to_string())
++    }
++
+     /// Adds the `.cube` file `bytes`, named as [`LutLibrary::import`] names
+     /// it; nothing changes when the library already holds it.
+     pub(crate) fn import_bytes(&mut self, bytes: &[u8], file_name: &str) -> Result<(), String> {
++        let target = self.import_folder.clone();
+         let library = self
+             .library
+             .as_mut()
+             .ok_or_else(|| tr("the LUT library is not available").to_owned())?;
+         library
+-            .import(bytes, file_name)
++            .import_into(bytes, file_name, target.as_deref())
+             .map(|_| ())
+             .map_err(|error| error.to_string())
+     }
+@@ -532,13 +603,14 @@ impl CalibRawApp {
+     /// Adds the `.cube` files at `paths` to the library.
+     pub(crate) fn import_lut_files(&mut self, paths: &[PathBuf]) {
+         let apply = std::mem::take(&mut self.luts.apply_next_import);
++        let target = self.luts.import_folder.clone();
+         let Some(library) = self.luts.library.as_mut() else {
+             return;
+         };
+         let mut imported = Vec::new();
+         let mut failures = Vec::new();
+         for path in paths {
+-            match library.import_file(path) {
++            match library.import_file_into(path, target.as_deref()) {
+                 Ok(import) => imported.push(import.entry),
+                 Err(error) => failures.push(format!(
+                     "{}: {error}",
+@@ -592,6 +664,73 @@ impl CalibRawApp {
+         }
+     }
+ 
++    pub(crate) fn create_lut_folder(&mut self, name: &str) {
++        match self.luts.create_folder(name) {
++            Ok(folder) => {
++                self.luts.new_folder_name.clear();
++                self.ui.notice = Some(tr_fmt(
++                    "Created the LUT folder “{name}”.",
++                    &[("name", &folder.name)],
++                ));
++            }
++            Err(error) => self.report_error(
++                ErrorKind::Luts,
++                tr_fmt("Could not create the LUT folder: {error}", &[("error", &error)]),
++            ),
++        }
++    }
++
++    pub(crate) fn start_lut_folder_rename(&mut self, id: &str, name: &str) {
++        self.luts.rename_folder = Some(LutFolderRename {
++            id: id.to_owned(),
++            name: name.to_owned(),
++        });
++    }
++
++    pub(crate) fn cancel_lut_folder_rename(&mut self) {
++        self.luts.rename_folder = None;
++    }
++
++    pub(crate) fn rename_lut_folder(&mut self, id: &str, name: &str) {
++        match self.luts.rename_folder(id, name) {
++            Ok(name) => {
++                self.luts.rename_folder = None;
++                self.ui.notice = Some(tr_fmt(
++                    "Renamed the LUT folder to “{name}”.",
++                    &[("name", &name)],
++                ));
++            }
++            Err(error) => self.report_error(
++                ErrorKind::Luts,
++                tr_fmt("Could not rename the LUT folder: {error}", &[("error", &error)]),
++            ),
++        }
++    }
++
++    pub(crate) fn remove_lut_folder(&mut self, id: &str) {
++        match self.luts.remove_folder(id) {
++            Ok(()) => {
++                if self.luts.import_folder.as_deref() == Some(id) {
++                    self.luts.import_folder = None;
++                }
++                self.ui.notice = Some(tr("Removed the LUT folder; its LUTs are now uncategorized."));
++            }
++            Err(error) => self.report_error(
++                ErrorKind::Luts,
++                tr_fmt("Could not remove the LUT folder: {error}", &[("error", &error)]),
++            ),
++        }
++    }
++
++    pub(crate) fn move_lut_to_folder(&mut self, id: LutId, folder: Option<&str>) {
++        if let Err(error) = self.luts.move_lut(id, folder) {
++            self.report_error(
++                ErrorKind::Luts,
++                tr_fmt("Could not move the LUT: {error}", &[("error", &error)]),
++            );
++        }
++    }
++
+     /// Opens the rename dialog for LUT `id`.
+     pub(crate) fn start_lut_rename(&mut self, id: LutId) {
+         self.luts.rename = self.luts.entry(id).map(|entry| LutRename {
+diff --git a/crates/calibraw-ui/src/ui/settings/lut_library.rs b/crates/calibraw-ui/src/ui/settings/lut_library.rs
+index 07cc481..147cb2e 100644
+--- a/crates/calibraw-ui/src/ui/settings/lut_library.rs
++++ b/crates/calibraw-ui/src/ui/settings/lut_library.rs
+@@ -1,11 +1,25 @@
+-//! The LUTs card and the dialog that imports, renames and removes the
++//! The LUTs card and the dialog that imports, groups, renames and removes the
+ //! library's LUTs.
+ 
+ use super::Settings;
+ use crate::app::{CalibRawApp, SettingsDialog};
+ use crate::i18n::{tr, tr_fmt};
++use crate::luts::{LutEntry, LutFolder, LutId};
+ use eframe::egui::{self, Ui};
+ 
++enum LutDialogAction {
++    NewFolder(String),
++    StartRenameFolder { id: String, name: String },
++    SaveRenameFolder { id: String, name: String },
++    CancelRenameFolder,
++    DeleteFolder(String),
++    ToggleFolder { id: String, expanded: bool },
++    ToggleUncategorized(bool),
++    MoveLut { id: LutId, folder: Option<String> },
++    RenameLut(LutId),
++    RemoveLut(LutId),
++}
++
+ impl Settings {
+     pub(super) fn show_luts(ui: &mut Ui, app: &mut CalibRawApp) {
+         moduwu_design::strong_with_help(
+@@ -31,51 +45,192 @@ impl Settings {
+         });
+     }
+ 
+-    /// The dialog listing the library's LUTs, each with rename and remove
+-    /// buttons, and Import… in its footer. Renames and removals open their
+-    /// own dialogs above it.
++    /// The dialog listing the library's LUTs by single-level folder, with
++    /// folder creation/rename/delete, moving LUTs between folders, and Import…
++    /// in its footer.
+     pub(super) fn show_lut_library_dialog(ctx: &egui::Context, app: &mut CalibRawApp) {
+         if app.ui.settings_dialog != Some(SettingsDialog::Luts) {
+             return;
+         }
+-        let mut rename = None;
+-        let mut remove = None;
++        let folders = app.luts.folders().to_vec();
++        let entries = app.luts.entries().to_vec();
++        let uncategorized_expanded = app.luts.uncategorized_expanded();
++        let mut new_folder_name = app.luts.new_folder_name.clone();
++        let mut rename_folder = app
++            .luts
++            .rename_folder
++            .as_ref()
++            .map(|rename| (rename.id.clone(), rename.name.clone()));
++        let mut import_folder = app.luts.import_folder.clone();
++        let mut actions = Vec::new();
+         let mut import = false;
+         let mut close = false;
++
+         moduwu_design::Dialog::new("lut-library", tr("LUTs"))
+             .size(moduwu_design::DialogSize::Wide)
+             .show_with_footer(
+                 ctx,
+                 |ui| {
+-                    if app.luts.entries().is_empty() {
++                    ui.horizontal(|ui| {
++                        ui.add(
++                            moduwu_design::singleline_text_edit(&mut new_folder_name)
++                                .hint_text(tr("New folder name…")),
++                        );
++                        if ui
++                            .add_enabled(
++                                !new_folder_name.trim().is_empty(),
++                                egui::Button::new(tr("New folder")),
++                            )
++                            .clicked()
++                        {
++                            actions.push(LutDialogAction::NewFolder(new_folder_name.clone()));
++                        }
++                    });
++                    ui.horizontal(|ui| {
++                        ui.label(tr("Import into"));
++                        let selected = import_folder
++                            .as_deref()
++                            .and_then(|id| folders.iter().find(|folder| folder.id == id))
++                            .map_or_else(|| tr("Uncategorized").to_owned(), |folder| folder.name.clone());
++                        egui::ComboBox::from_id_salt("lut-import-folder")
++                            .selected_text(selected)
++                            .show_ui(ui, |ui| {
++                                ui.selectable_value(
++                                    &mut import_folder,
++                                    None,
++                                    tr("Uncategorized"),
++                                );
++                                for folder in &folders {
++                                    ui.selectable_value(
++                                        &mut import_folder,
++                                        Some(folder.id.clone()),
++                                        &folder.name,
++                                    );
++                                }
++                            });
++                    });
++                    if entries.is_empty() && folders.is_empty() {
+                         ui.small(tr("No LUTs imported."));
+                     }
+-                    for entry in app.luts.entries() {
+-                        // Right to left: remove sits at the row's end.
+-                        moduwu_design::property_row(ui, &entry.name, |ui| {
++
++                    for folder in &folders {
++                        let matching: Vec<&LutEntry> = entries
++                            .iter()
++                            .filter(|entry| entry.folder.as_deref() == Some(folder.id.as_str()))
++                            .collect();
++                        let label = format!(
++                            "{} {} ({})",
++                            if folder.expanded { "▾" } else { "▸" },
++                            folder.name,
++                            matching.len()
++                        );
++                        moduwu_design::property_row(ui, label, |ui| {
+                             let size = moduwu_design::toolbar_icon_size();
+                             if moduwu_design::ghost_icon_button(
+                                 ui,
+                                 egui_phosphor::bold::TRASH,
+                                 size,
+-                                &tr_fmt("Remove {name}", &[("name", &entry.name)]),
++                                &tr_fmt("Delete folder {name}", &[("name", &folder.name)]),
+                             )
+                             .clicked()
+                             {
+-                                remove = Some(entry.id);
++                                actions.push(LutDialogAction::DeleteFolder(folder.id.clone()));
+                             }
+                             if moduwu_design::ghost_icon_button(
+                                 ui,
+                                 egui_phosphor::bold::PENCIL_SIMPLE,
+                                 size,
+-                                &tr_fmt("Rename {name}", &[("name", &entry.name)]),
++                                &tr_fmt("Rename folder {name}", &[("name", &folder.name)]),
+                             )
+                             .clicked()
+                             {
+-                                rename = Some(entry.id);
++                                actions.push(LutDialogAction::StartRenameFolder {
++                                    id: folder.id.clone(),
++                                    name: folder.name.clone(),
++                                });
++                            }
++                            if moduwu_design::ghost_icon_button(
++                                ui,
++                                if folder.expanded {
++                                    egui_phosphor::bold::CARET_DOWN
++                                } else {
++                                    egui_phosphor::bold::CARET_RIGHT
++                                },
++                                size,
++                                &tr_fmt("Toggle folder {name}", &[("name", &folder.name)]),
++                            )
++                            .clicked()
++                            {
++                                actions.push(LutDialogAction::ToggleFolder {
++                                    id: folder.id.clone(),
++                                    expanded: !folder.expanded,
++                                });
+                             }
+-                            ui.small(format!("{0}×{0}×{0}", entry.size));
+                         });
++                        if let Some((id, name)) = rename_folder.as_mut() {
++                            if id == &folder.id {
++                                ui.horizontal(|ui| {
++                                    ui.add(
++                                        moduwu_design::singleline_text_edit(name)
++                                            .hint_text(tr("Folder name")),
++                                    );
++                                    if ui.button(tr("Save")).clicked() {
++                                        actions.push(LutDialogAction::SaveRenameFolder {
++                                            id: id.clone(),
++                                            name: name.clone(),
++                                        });
++                                    }
++                                    if ui.button(tr("Cancel")).clicked() {
++                                        actions.push(LutDialogAction::CancelRenameFolder);
++                                    }
++                                });
++                            }
++                        }
++                        if folder.expanded {
++                            for entry in matching {
++                                lut_entry_row(ui, entry, &folders, &mut actions);
++                            }
++                        }
++                    }
++
++                    let uncategorized: Vec<&LutEntry> = entries
++                        .iter()
++                        .filter(|entry| {
++                            entry
++                                .folder
++                                .as_deref()
++                                .is_none_or(|id| folders.iter().all(|folder| folder.id != id))
++                        })
++                        .collect();
++                    let label = format!(
++                        "{} {} ({})",
++                        if uncategorized_expanded { "▾" } else { "▸" },
++                        tr("Uncategorized"),
++                        uncategorized.len()
++                    );
++                    moduwu_design::property_row(ui, label, |ui| {
++                        let size = moduwu_design::toolbar_icon_size();
++                        if moduwu_design::ghost_icon_button(
++                            ui,
++                            if uncategorized_expanded {
++                                egui_phosphor::bold::CARET_DOWN
++                            } else {
++                                egui_phosphor::bold::CARET_RIGHT
++                            },
++                            size,
++                            &tr("Toggle Uncategorized"),
++                        )
++                        .clicked()
++                        {
++                            actions.push(LutDialogAction::ToggleUncategorized(
++                                !uncategorized_expanded,
++                            ));
++                        }
++                    });
++                    if uncategorized_expanded {
++                        for entry in uncategorized {
++                            lut_entry_row(ui, entry, &folders, &mut actions);
++                        }
+                     }
+                 },
+                 |ui| {
+@@ -99,11 +254,32 @@ impl Settings {
+                         .clicked();
+                 },
+             );
+-        if let Some(id) = rename {
+-            app.start_lut_rename(id);
+-        }
+-        if remove.is_some() {
+-            app.luts.pending_remove = remove;
++
++        app.luts.new_folder_name = new_folder_name;
++        app.luts.import_folder = import_folder;
++        for action in actions {
++            match action {
++                LutDialogAction::NewFolder(name) => app.create_lut_folder(&name),
++                LutDialogAction::StartRenameFolder { id, name } => {
++                    app.start_lut_folder_rename(&id, &name)
++                }
++                LutDialogAction::SaveRenameFolder { id, name } => {
++                    app.rename_lut_folder(&id, &name)
++                }
++                LutDialogAction::CancelRenameFolder => app.cancel_lut_folder_rename(),
++                LutDialogAction::DeleteFolder(id) => app.remove_lut_folder(&id),
++                LutDialogAction::ToggleFolder { id, expanded } => {
++                    app.luts.set_folder_expanded(&id, expanded)
++                }
++                LutDialogAction::ToggleUncategorized(expanded) => {
++                    app.luts.set_uncategorized_expanded(expanded)
++                }
++                LutDialogAction::MoveLut { id, folder } => {
++                    app.move_lut_to_folder(id, folder.as_deref())
++                }
++                LutDialogAction::RenameLut(id) => app.start_lut_rename(id),
++                LutDialogAction::RemoveLut(id) => app.luts.pending_remove = Some(id),
++            }
+         }
+         if import {
+             app.choose_lut_files_to_import(false);
+@@ -113,3 +289,64 @@ impl Settings {
+         }
+     }
+ }
++
++fn lut_entry_row(
++    ui: &mut Ui,
++    entry: &LutEntry,
++    folders: &[LutFolder],
++    actions: &mut Vec<LutDialogAction>,
++) {
++    moduwu_design::property_row(ui, &entry.name, |ui| {
++        let selected = entry
++            .folder
++            .as_deref()
++            .and_then(|id| folders.iter().find(|folder| folder.id == id))
++            .map_or_else(|| tr("Uncategorized").to_owned(), |folder| folder.name.clone());
++        egui::ComboBox::from_id_salt(("lut-move-folder", entry.id))
++            .selected_text(selected)
++            .show_ui(ui, |ui| {
++                if ui
++                    .selectable_label(entry.folder.is_none(), tr("Uncategorized"))
++                    .clicked()
++                {
++                    actions.push(LutDialogAction::MoveLut {
++                        id: entry.id,
++                        folder: None,
++                    });
++                }
++                for folder in folders {
++                    if ui
++                        .selectable_label(entry.folder.as_deref() == Some(folder.id.as_str()), &folder.name)
++                        .clicked()
++                    {
++                        actions.push(LutDialogAction::MoveLut {
++                            id: entry.id,
++                            folder: Some(folder.id.clone()),
++                        });
++                    }
++                }
++            });
++        let size = moduwu_design::toolbar_icon_size();
++        if moduwu_design::ghost_icon_button(
++            ui,
++            egui_phosphor::bold::TRASH,
++            size,
++            &tr_fmt("Remove {name}", &[("name", &entry.name)]),
++        )
++        .clicked()
++        {
++            actions.push(LutDialogAction::RemoveLut(entry.id));
++        }
++        if moduwu_design::ghost_icon_button(
++            ui,
++            egui_phosphor::bold::PENCIL_SIMPLE,
++            size,
++            &tr_fmt("Rename {name}", &[("name", &entry.name)]),
++        )
++        .clicked()
++        {
++            actions.push(LutDialogAction::RenameLut(entry.id));
++        }
++        ui.small(format!("{0}×{0}×{0}", entry.size));
++    });
++}
+diff --git a/crates/calibraw-ui/src/ui/sidebar/look_lut.rs b/crates/calibraw-ui/src/ui/sidebar/look_lut.rs
+index f62e89d..fe9002b 100644
+--- a/crates/calibraw-ui/src/ui/sidebar/look_lut.rs
++++ b/crates/calibraw-ui/src/ui/sidebar/look_lut.rs
+@@ -4,7 +4,7 @@ use super::adjustment_cards::{CardAction, CardState};
+ use super::*;
+ use crate::app::LOOK_LUT_CARD_TITLE;
+ use crate::i18n::{tr, tr_fmt};
+-use crate::luts::{LookLut, LutEntry, LutId};
++use crate::luts::{LookLut, LutEntry, LutFolder, LutId};
+ use crate::ui::components::preview_list::{preview_list, ListHeight, PreviewListItem, ROW_PITCH};
+ 
+ /// Libraries with more LUTs than this get a search field.
+@@ -15,8 +15,16 @@ const VISIBLE_LUT_ROWS: f32 = 6.5;
+ /// Rows the list keeps in the portrait panel, where it fills the panel.
+ const MIN_PORTRAIT_LUT_ROWS: f32 = 5.0;
+ 
++/// A row of the LUT list: a choice, a folder header, or the Uncategorized header.
++#[derive(Clone, Debug, PartialEq, Eq)]
++enum LutRowKey {
++    Lut(Option<LutId>),
++    Folder(String),
++    Uncategorized,
++}
++
+ /// What the LUT card asks for.
+-#[derive(Clone, Copy, Debug, PartialEq)]
++#[derive(Clone, Debug, PartialEq)]
+ pub(super) enum LookLutAction {
+     Select(Option<LutId>),
+     /// 0–1.
+@@ -26,6 +34,8 @@ pub(super) enum LookLutAction {
+     Toggle,
+     /// No LUT, switched on.
+     Reset,
++    ToggleFolder(String),
++    ToggleUncategorized,
+ }
+ 
+ pub(super) struct LookLutResponse {
+@@ -41,6 +51,8 @@ pub(super) struct LookLutView<'a> {
+     pub(super) on: bool,
+     /// Every library LUT, sorted by name.
+     pub(super) entries: &'a [LutEntry],
++    pub(super) folders: &'a [LutFolder],
++    pub(super) uncategorized_expanded: bool,
+     pub(super) can_import: bool,
+     /// Docked, the card folds and its list is a few rows high. In portrait
+     /// it shows alone, and its list fills the panel so the card fits whole.
+@@ -48,8 +60,9 @@ pub(super) struct LookLutView<'a> {
+ }
+ 
+ impl Sidebar {
+-    /// The LUT card: None, the library's LUTs, then the amount of the chosen
+-    /// LUT and Import…. A LUT the library does not hold is listed as missing.
++    /// The LUT card: None, folder groups with their LUTs, then the amount of
++    /// the chosen LUT and Import…. A LUT the library does not hold is listed
++    /// as missing.
+     pub(super) fn show_look_lut(ui: &mut Ui, view: &LookLutView<'_>) -> LookLutResponse {
+         let mut response = LookLutResponse {
+             action: None,
+@@ -73,10 +86,16 @@ impl Sidebar {
+                     })
+                 }
+             };
+-            if let Some(choice) = list.clicked {
+-                response.action = Some(LookLutAction::Select(choice));
++            if let Some(clicked) = list.clicked {
++                response.action = Some(match clicked {
++                    LutRowKey::Lut(choice) => LookLutAction::Select(choice),
++                    LutRowKey::Folder(id) => LookLutAction::ToggleFolder(id),
++                    LutRowKey::Uncategorized => LookLutAction::ToggleUncategorized,
++                });
++            }
++            if let Some(LutRowKey::Lut(choice)) = list.hovered {
++                response.hovered = Some(choice);
+             }
+-            response.hovered = list.hovered;
+             if let Some(look) = view.look {
+                 let mut percent = look.amount * 100.0;
+                 if AdjustmentSlider::new(tr("Amount"), &mut percent, 0.0..=100.0)
+@@ -124,18 +143,22 @@ impl Sidebar {
+     }
+ }
+ 
+-/// The rows of the LUT list for the lowercase search `query`: None, the
+-/// photo's LUT when the library lacks it, then every matching LUT. A search
+-/// lists only matching LUTs.
+-fn look_lut_items(view: &LookLutView<'_>, query: &str) -> Vec<PreviewListItem<Option<LutId>>> {
++/// The rows of the LUT list for the lowercase search `query`: None, folder
++/// headers with their expanded LUTs, Uncategorized, and a search result list
++/// when `query` is non-empty.
++fn look_lut_items(view: &LookLutView<'_>, query: &str) -> Vec<PreviewListItem<LutRowKey>> {
+     let selected = view.look.map(|look| look.id);
+     let row = |entry: &LutEntry| {
+-        PreviewListItem::choice(Some(entry.id), &entry.name, selected == Some(entry.id))
++        PreviewListItem::choice(
++            LutRowKey::Lut(Some(entry.id)),
++            &entry.name,
++            selected == Some(entry.id),
++        )
+     };
+     let mut items = Vec::new();
+     if query.is_empty() {
+         items.push(PreviewListItem::choice(
+-            None,
++            LutRowKey::Lut(None),
+             tr("None"),
+             selected.is_none(),
+         ));
+@@ -145,17 +168,61 @@ fn look_lut_items(view: &LookLutView<'_>, query: &str) -> Vec<PreviewListItem<Op
+         .filter(|look| view.entries.iter().all(|entry| entry.id != look.id))
+     {
+         items.push(PreviewListItem {
+-            key: Some(look.id),
++            key: LutRowKey::Lut(Some(look.id)),
+             label: tr_fmt("{name} (missing)", &[("name", &look.name)]),
+             selected: true,
+             enabled: false,
+         });
+     }
+-    items.extend(
+-        view.entries
++    if !query.is_empty() {
++        items.extend(
++            view.entries
++                .iter()
++                .filter(|entry| entry.name.to_lowercase().contains(query))
++                .map(row),
++        );
++        return items;
++    }
++
++    for folder in view.folders {
++        let matching: Vec<&LutEntry> = view
++            .entries
+             .iter()
+-            .filter(|entry| entry.name.to_lowercase().contains(query))
+-            .map(row),
+-    );
++            .filter(|entry| entry.folder.as_deref() == Some(folder.id.as_str()))
++            .collect();
++        let marker = if folder.expanded { "▾" } else { "▸" };
++        items.push(PreviewListItem::choice(
++            LutRowKey::Folder(folder.id.clone()),
++            format!("{marker} {} ({})", folder.name, matching.len()),
++            false,
++        ));
++        if folder.expanded {
++            items.extend(matching.into_iter().map(row));
++        }
++    }
++
++    let uncategorized: Vec<&LutEntry> = view
++        .entries
++        .iter()
++        .filter(|entry| {
++            entry
++                .folder
++                .as_deref()
++                .is_none_or(|id| view.folders.iter().all(|folder| folder.id != id))
++        })
++        .collect();
++    let marker = if view.uncategorized_expanded {
++        "▾"
++    } else {
++        "▸"
++    };
++    items.push(PreviewListItem::choice(
++        LutRowKey::Uncategorized,
++        format!("{marker} {} ({})", tr("Uncategorized"), uncategorized.len()),
++        false,
++    ));
++    if view.uncategorized_expanded {
++        items.extend(uncategorized.into_iter().map(row));
++    }
+     items
+ }
+diff --git a/crates/calibraw-ui/src/ui/sidebar/navigation.rs b/crates/calibraw-ui/src/ui/sidebar/navigation.rs
+index 1d733fc..0ea52ad 100644
+--- a/crates/calibraw-ui/src/ui/sidebar/navigation.rs
++++ b/crates/calibraw-ui/src/ui/sidebar/navigation.rs
+@@ -910,6 +910,8 @@ impl Sidebar {
+                         look: app.develop.look_lut.as_ref(),
+                         on: app.develop.exposure.card_on(CardSwitch::Lut),
+                         entries: app.luts.entries(),
++                        folders: app.luts.folders(),
++                        uncategorized_expanded: app.luts.uncategorized_expanded(),
+                         can_import: app.luts.is_available(),
+                         layout,
+                     },
+@@ -934,6 +936,17 @@ impl Sidebar {
+                 app.set_card_on(CardSwitch::Lut, true);
+                 app.select_look_lut(None);
+             }
++            Some(look_lut::LookLutAction::ToggleFolder(id)) => {
++                let expanded = app
++                    .luts
++                    .folder(&id)
++                    .is_some_and(|folder| folder.expanded);
++                app.luts.set_folder_expanded(&id, !expanded);
++            }
++            Some(look_lut::LookLutAction::ToggleUncategorized) => {
++                let expanded = app.luts.uncategorized_expanded();
++                app.luts.set_uncategorized_expanded(!expanded);
++            }
+             None => {}
+         }
+     }
