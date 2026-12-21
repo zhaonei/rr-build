@@ -1,0 +1,1005 @@
+diff --git a/app/src/main/cpp/CMakeLists.txt b/app/src/main/cpp/CMakeLists.txt
+index ac79fc5..940ce52 100644
+--- a/app/src/main/cpp/CMakeLists.txt
++++ b/app/src/main/cpp/CMakeLists.txt
+@@ -96,6 +96,13 @@ find_library(MEDIA_LIB mediandk REQUIRED)
+ find_library(AAUDIO_LIB aaudio REQUIRED)
+ find_library(CAMERA2NDK_LIB camera2ndk REQUIRED)
+ 
++# HEIF/HEVC still-image encoder (libheif + x265, staged by the build workflow).
++set(RAWR_HEIF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/heif/${ANDROID_ABI}")
++add_library(rawr_heif STATIC IMPORTED GLOBAL)
++set_target_properties(rawr_heif PROPERTIES IMPORTED_LOCATION "${RAWR_HEIF_ROOT}/lib/libheif.a")
++add_library(rawr_x265 STATIC IMPORTED GLOBAL)
++set_target_properties(rawr_x265 PROPERTIES IMPORTED_LOCATION "${RAWR_HEIF_ROOT}/lib/libx265.a")
++
+ # Vendored libjpeg-turbo 3.2.0. Upstream explicitly rejects add_subdirectory(),
+ # so build its static TurboJPEG target as a nested CMake project using the same
+ # Android toolchain/ABI.  This keeps upstream source unmodified and preserves
+@@ -365,8 +372,8 @@ target_link_libraries(rawrcam_dng_convert PRIVATE rawr_tinydng)
+ target_compile_options(rawrcam_dng_convert PRIVATE -Wall -Wextra -Wpedantic -Werror -O3)
+ 
+ add_library(rawrcam_backend_options INTERFACE)
+-target_include_directories(rawrcam_backend_options INTERFACE ${GEN} ${CMAKE_CURRENT_SOURCE_DIR} ../../../../native/libjpeg-turbo/src ../../../../native/raw_preview/include ../../../../native/tonemap_engine/include ../../../../native/gainmap/include ../../../../native/spektrafilm/include ../../../../native/raw_denoise/include ../../../../native/image_scopes/include ../../../../native/monitoring_overlays/include ../../../../native/false_color_correction/include ../../../../native/zsl_codec/include ../../../../native/zsl_ring/include ../../../../native/zsl_container/include)
+-target_link_libraries(rawrcam_backend_options INTERFACE raw_demosaic::embedded_shaders rawr::post_demosaic rawr::local_tone rawr::capture_sharpening rawr::video_pipeline rawr::raw_ingress rawr::vk_common rawr::shader_common raw_highlight::raw_highlight rawr_tinydng adrenotools raw_preview::raw_preview amaze::amaze rcd::rcd vng4::vng4 dual::dual_demosaic quadfix::quadfix fcc::false_color_correction TonemapEngine::Vulkan Gainmap::Compute spektrafilm::spektrafilm raw_sharpness::raw_sharpness raw_denoise::raw_denoise image_scopes::image_scopes monitoring_overlays::vulkan rawr::zsl_codec rawr::zsl_ring rawr::zsl_container raw_gpu_pipeline raw_multiframe_output raw_align_cpu rawrcam_turbojpeg ${VULKAN_LIB} ${ANDROID_LIB} ${LOG_LIB} ${MEDIA_LIB} ${AAUDIO_LIB} ${CAMERA2NDK_LIB} ${CMAKE_DL_LIBS})
++target_include_directories(rawrcam_backend_options INTERFACE ${GEN} ${CMAKE_CURRENT_SOURCE_DIR} "${RAWR_HEIF_ROOT}/include" ../../../../native/libjpeg-turbo/src ../../../../native/raw_preview/include ../../../../native/tonemap_engine/include ../../../../native/gainmap/include ../../../../native/spektrafilm/include ../../../../native/raw_denoise/include ../../../../native/image_scopes/include ../../../../native/monitoring_overlays/include ../../../../native/false_color_correction/include ../../../../native/zsl_codec/include ../../../../native/zsl_ring/include ../../../../native/zsl_container/include)
++target_link_libraries(rawrcam_backend_options INTERFACE rawr_heif rawr_x265 raw_demosaic::embedded_shaders rawr::post_demosaic rawr::local_tone rawr::capture_sharpening rawr::video_pipeline rawr::raw_ingress rawr::vk_common rawr::shader_common raw_highlight::raw_highlight rawr_tinydng adrenotools raw_preview::raw_preview amaze::amaze rcd::rcd vng4::vng4 dual::dual_demosaic quadfix::quadfix fcc::false_color_correction TonemapEngine::Vulkan Gainmap::Compute spektrafilm::spektrafilm raw_sharpness::raw_sharpness raw_denoise::raw_denoise image_scopes::image_scopes monitoring_overlays::vulkan rawr::zsl_codec rawr::zsl_ring rawr::zsl_container raw_gpu_pipeline raw_multiframe_output raw_align_cpu rawrcam_turbojpeg ${VULKAN_LIB} ${ANDROID_LIB} ${LOG_LIB} ${MEDIA_LIB} ${AAUDIO_LIB} ${CAMERA2NDK_LIB} ${CMAKE_DL_LIBS})
+ add_custom_target(rawrcam_shader_headers DEPENDS ${gainmap_fit_HDR} ${dcp_HDR} ${raw_preview_HDR} ${raw_preview_cfa_state_HDR} ${raw_preview_highlight_guide_seed_HDR} ${raw_preview_highlight_guide_control_HDR} ${raw_preview_highlight_guide_propagate_HDR} ${raw_preview_highlight_guide_smooth_HDR} ${raw_preview_highlight_apply_HDR} ${raw_preview_coloropp_HDR} ${raw_preview_coloropp_tone_HDR} ${raw_zsl_codec_analyze_HDR} ${raw_zsl_codec_pack_HDR} ${raw_zsl_codec_verify_HDR} ${raw_zsl_codec_decode_HDR} ${monitor_raw_state_HDR} ${monitor_focus_HDR} ${monitor_false_color_HDR} ${monitor_tonemap_shadow_HDR} ${monitor_combined_HDR} ${tonemap_HDR} ${tonemap_video_linear_HDR} ${tonemap_video_rgba8_HDR} ${tonemap_video_rgb10a2_HDR} ${tonemap_video_linear_texture_HDR} ${tonemap_video_rgba8_texture_HDR} ${tonemap_video_rgb10a2_texture_HDR} ${video_demosaic_HDR} ${film_input_HDR} ${film_exposure_HDR} ${film_develop_HDR} ${film_grain_HDR} ${film_dir_HDR} ${film_halation_HDR} ${film_diffusion_HDR} ${film_scanner_HDR} ${film_printscan_HDR} ${film_output_HDR} ${film_output_half_HDR} ${film_boost_milestone_HDR} ${film_glow_ratio_HDR} ${sensor_clip_pack_HDR} ${replay_tagged_decode_HDR} ${present_vert_HDR} ${present_frag_HDR} ${encoder_ab_pattern_HDR} ${raw_integrity_probe_HDR} ${raw_zero_copy_full_compare_HDR} ${raw_zero_copy_paths_HDR} ${raw_zero_copy_external_compare_HDR} ${raw_zero_copy_buffer_preview_HDR} ${raw_zero_copy_buffer_import_HDR} ${diagnostic_linear_pattern_HDR} ${diagnostic_tone_pattern_HDR} ${diagnostic_raw_copy_HDR} ${diagnostic_raw_storage_viz_HDR} ${diagnostic_raw_sampled_viz_HDR} ${gainmap_HDR} ${gainmap_plain_HDR} ${gainmap_blur_HDR})
+ 
+ function(rawrcam_module name)
+diff --git a/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp b/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp
+index 2e409d6..7433d8c 100644
+--- a/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp
++++ b/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp
+@@ -59,6 +59,7 @@ develop::rendered::RenderedStillContext makeSingleFrameRenderContext(
+     rendered.width = captured.width;
+     rendered.height = captured.height;
+     rendered.presentationQuarterTurns = presentationQuarterTurns;
++    rendered.outputHalf = jpeg && jpeg->output.heifEnabled;
+     rendered.whiteBalanceRgb = {wb[0], wb[1], wb[2]};
+     // Still demosaicers emit pre-WB camera RGB. The rendered-still stage now
+     // applies WB explicitly, then configurable FCC, so Tonemap receives the existing
+@@ -68,7 +69,7 @@ develop::rendered::RenderedStillContext makeSingleFrameRenderContext(
+     rendered.tonemapParams = tonemapParams;
+     rendered.tonemapParams.aePostGain = aePostGain;
+     if (jpeg) {
+-        rendered.ultraHdrEnabled = jpeg->output.ultraHdr.enabled;
++        rendered.ultraHdrEnabled = jpeg->output.ultraHdr.enabled && !jpeg->output.heifEnabled;
+         rendered.gainmapParams = jpeg->output.ultraHdr.toGainmapParams();
+         // HDR gainmap input is camera RGB: same calibrated matrix the
+         // tonemap/film path uses (never the AP1->sRGB default).
+diff --git a/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.cpp b/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.cpp
+index 5a5a800..1a0fb21 100644
+--- a/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.cpp
++++ b/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.cpp
+@@ -54,6 +54,12 @@ void SingleFrameCaptureOutputs::accept(encoding::dng::DngCaptureContext dng, Jpe
+ }
+ void SingleFrameCaptureOutputs::resolveOutputGamut(tonemap::TonemapParams& tone, bool filmEnabled) {
+     if (!jpeg_) return;
++    if (jpeg_->output.heifEnabled) {
++        // The HEIF path converts sRGB-encoded pixels to BT.709 limited YCbCr.
++        (void)tonemap_integration::applyDisplayP3Output(false, filmEnabled, tone);
++        jpeg_->output.outputGamut = encoding::jpeg::OutputGamut::SRgb;
++        return;
++    }
+     const bool p3 = tonemap_integration::applyDisplayP3Output(
+         jpeg_->output.outputGamut == encoding::jpeg::OutputGamut::DisplayP3, filmEnabled, tone);
+     jpeg_->output.outputGamut = p3 ? encoding::jpeg::OutputGamut::DisplayP3 : encoding::jpeg::OutputGamut::SRgb;
+@@ -137,7 +143,7 @@ bool SingleFrameCaptureOutputs::startJpeg(const SingleFrameDevelopResult& result
+         emit("JPEG_FILM_FALLBACK_DESCRIPTION requestId=" + std::to_string(completed.requestId));
+     }
+ 
+-    if (jpeg_->develop.pipelineDiagnosticsEnabled) {
++    if (jpeg_->develop.pipelineDiagnosticsEnabled && !jpeg_->output.heifEnabled) {
+         dumpPreJpegPpm(completed.requestId, completed.width, completed.height, result.pixels.pixels,
+                        result.pixels.bytes);
+     }
+@@ -148,10 +154,14 @@ bool SingleFrameCaptureOutputs::startJpeg(const SingleFrameDevelopResult& result
+     jpeg_.reset();
+     applySingleFrameDevelopTimings(jpegContext.output, result);
+     const std::string displayName = jpegContext.output.displayName;
+-    const bool ultraHdr =
++    const bool heif = jpegContext.output.heifEnabled;
++    const bool ultraHdr = !heif &&
+         jpegContext.output.ultraHdr.enabled && result.pixels.gainmapPixels && result.pixels.gainmapBytes > 0;
+     bool writerAccepted = false;
+-    if (ultraHdr) {
++    if (heif) {
++        writerAccepted = heifWriter_.start(completed.requestId, result.pixels.pixels, result.pixels.bytes,
++                                           completed.width, completed.height, std::move(jpegContext.output));
++    } else if (ultraHdr) {
+         writerAccepted = jpegWriter_.startUltraHdr(completed.requestId, result.pixels.pixels, result.pixels.bytes,
+                                                    completed.width, completed.height, result.pixels.gainmapPixels,
+                                                    result.pixels.gainmapBytes, result.pixels.gainmapWidth,
+@@ -167,19 +177,22 @@ bool SingleFrameCaptureOutputs::startJpeg(const SingleFrameDevelopResult& result
+         failed.requestId = completed.requestId;
+         failed.success = false;
+         failed.displayName = displayName;
+-        failed.error = "jpeg_writer_start_rejected";
++        failed.error = heif ? "heif_writer_start_rejected" : "jpeg_writer_start_rejected";
+         jpegCompletion_ = std::move(failed);
+ 
+-        emit("JPEG_CAPTURE_WRITE_FAIL requestId=" + std::to_string(completed.requestId) +
+-             " error=jpeg_writer_start_rejected");
++        emit(std::string(heif ? "HEIF_CAPTURE_WRITE_FAIL" : "JPEG_CAPTURE_WRITE_FAIL") +
++             " requestId=" + std::to_string(completed.requestId) + " error=" + failed.error);
+         return false;
+     }
+-    emit("JPEG_CAPTURE_WRITE_STARTED requestId=" + std::to_string(completed.requestId) +
+-         " source=full_resolution_rgba8 colorspace=sRGB dct=islow" +
++    emit(std::string(heif ? "HEIF_CAPTURE_WRITE_STARTED" : "JPEG_CAPTURE_WRITE_STARTED") +
++         " requestId=" + std::to_string(completed.requestId) +
++         (heif ? " source=full_resolution_rgba16f codec=hevc_main10 chroma=420"
++               : " source=full_resolution_rgba8 colorspace=sRGB dct=islow") +
+          (ultraHdr ? " ultrahdr=1 gainmap=" + std::to_string(result.pixels.gainmapWidth) + "x" +
+                          std::to_string(result.pixels.gainmapHeight)
+                    : " ultrahdr=0"));
+-    __android_log_print(ANDROID_LOG_INFO, "RawrCamNative", "JPEG_CAPTURE_WRITE_STARTED requestId=%llu ultrahdr=%d",
++    __android_log_print(ANDROID_LOG_INFO, "RawrCamNative", "%s requestId=%llu ultrahdr=%d",
++                        heif ? "HEIF_CAPTURE_WRITE_STARTED" : "JPEG_CAPTURE_WRITE_STARTED",
+                         (unsigned long long)completed.requestId, ultraHdr ? 1 : 0);
+     return true;
+ }
+@@ -199,7 +212,10 @@ bool SingleFrameCaptureOutputs::advanceDng() {
+     return false;
+ }
+ bool SingleFrameCaptureOutputs::advanceJpeg() {
+-    if (auto completed = jpegWriter_.pollCompletion()) {
++    std::optional<encoding::jpeg::JpegWriteCompletion> completed;
++    if (auto heifDone = heifWriter_.pollCompletion()) completed = std::move(heifDone);
++    else if (auto jpegDone = jpegWriter_.pollCompletion()) completed = std::move(jpegDone);
++    if (completed) {
+         std::ostringstream jpeg;
+         jpeg << (completed->success ? "JPEG_CAPTURE_WRITE_PASS" : "JPEG_CAPTURE_WRITE_FAIL")
+              << " requestId=" << completed->requestId << " encodeMs=" << completed->encodeMs
+@@ -306,6 +322,7 @@ void SingleFrameCaptureOutputs::cancelDng() noexcept {
+ }
+ void SingleFrameCaptureOutputs::resetJpeg() noexcept {
+     jpegWriter_.reset();
++    heifWriter_.reset();
+     jpeg_.reset();
+     jpegCompletion_.reset();
+ }
+diff --git a/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.h b/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.h
+index d886ff6..5585b8e 100644
+--- a/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.h
++++ b/app/src/main/cpp/capture/single/SingleFrameCaptureOutputs.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ #include "capture/single/SingleFrameCaptureContextBuilder.h"
+ #include "encoding/dng/DngCaptureWriter.h"
++#include "encoding/heif/HeifCaptureWriter.h"
+ #include "encoding/jpeg/JpegCaptureWriter.h"
+ namespace rawrcam::capture {
+ // The develop's stage timings (and the flags their lines depend on) into the JPEG's TIMINGS fields.
+@@ -17,7 +18,7 @@ class SingleFrameCaptureOutputs final {
+     void resolveOutputGamut(tonemap::TonemapParams& tone, bool filmEnabled);
+     const JpegCaptureRequest* jpegRequest() const { return jpeg_ ? &*jpeg_ : nullptr; }
+     bool pending() const noexcept { return dng_.has_value() || jpeg_.has_value(); }
+-    bool busy() const noexcept { return pending() || dngWriter_.busy() || jpegWriter_.busy(); }
++    bool busy() const noexcept { return pending() || dngWriter_.busy() || jpegWriter_.busy() || heifWriter_.busy(); }
+     void prepare(const imaging::RawSnapshot&, const tonemap::TonemapParams&, float, bool);
+     bool startDng(std::shared_ptr<const imaging::RawSnapshot> frame, const std::string& recipe);
+     bool startJpeg(const SingleFrameDevelopResult& result);
+@@ -40,6 +41,7 @@ class SingleFrameCaptureOutputs final {
+     CaptureDiagnostic diagnostic_;
+     encoding::dng::DngCaptureWriter dngWriter_;
+     encoding::jpeg::JpegCaptureWriter jpegWriter_;
++    encoding::heif::HeifCaptureWriter heifWriter_;
+     // Pending contexts own their output descriptors until a writer takes them.
+     std::optional<encoding::dng::DngCaptureContext> dng_;
+     std::optional<JpegCaptureRequest> jpeg_;
+diff --git a/app/src/main/cpp/cmake/NativeModules.cmake b/app/src/main/cpp/cmake/NativeModules.cmake
+index 5891baf..5c27fb1 100644
+--- a/app/src/main/cpp/cmake/NativeModules.cmake
++++ b/app/src/main/cpp/cmake/NativeModules.cmake
+@@ -115,6 +115,7 @@ rawrcam_module(encoding
+   DIRECTORY encoding
+   DEPENDS color develop diagnostics_logging geometry imaging metadata support tonemap
+   SOURCES
++    encoding/heif/HeifCaptureWriter.cpp
+     encoding/jpeg/JpegCaptureWriter.cpp
+     encoding/jpeg/JpegExif.cpp
+     encoding/jpeg/StripJpegEncoder.cpp
+diff --git a/app/src/main/cpp/develop/render/FilmRenderStage.cpp b/app/src/main/cpp/develop/render/FilmRenderStage.cpp
+index afef6e8..57d1c1a 100644
+--- a/app/src/main/cpp/develop/render/FilmRenderStage.cpp
++++ b/app/src/main/cpp/develop/render/FilmRenderStage.cpp
+@@ -76,7 +76,9 @@ FilmRenderOutcome renderFilmOrTone(RenderResources& resources, RenderCommandSess
+     tri.commandBuffer = commands.command();
+     tri.input = {resources.postDemosaic().sdrOutputView(), VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_LAYOUT_GENERAL,
+                  rendered.width, rendered.height};
+-    tri.output = {resources.output().view, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_GENERAL, rendered.width,
++    const VkFormat outputFormat = rendered.outputHalf ? VK_FORMAT_R16G16B16A16_SFLOAT
++                                                      : VK_FORMAT_R8G8B8A8_UNORM;
++    tri.output = {resources.output().view, outputFormat, VK_IMAGE_LAYOUT_GENERAL, rendered.width,
+                   rendered.height};
+     tri.frameSlot = 0;
+     tri.cameraToWorkingColumnMajor3x3 = rendered.cameraToWorkingColumnMajor.data();
+@@ -130,7 +132,7 @@ FilmRenderOutcome renderFilmOrTone(RenderResources& resources, RenderCommandSess
+         fri.input = {resources.postDemosaic().sdrOutputView(), VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_LAYOUT_GENERAL,
+                      rendered.width, rendered.height};
+         if (rendered.replayBypassFcc) fri.input.view = sourceView;
+-        fri.output = {resources.output().view, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_LAYOUT_GENERAL, rendered.width,
++        fri.output = {resources.output().view, outputFormat, VK_IMAGE_LAYOUT_GENERAL, rendered.width,
+                       rendered.height};
+         fri.frameSlot = 0;
+         if (rendered.filmTiled) fri.tilingMode = spektrafilm_native::GpuRenderTilingMode::Tiled;
+diff --git a/app/src/main/cpp/develop/render/RenderResources.cpp b/app/src/main/cpp/develop/render/RenderResources.cpp
+index 3b3a0dc..16350c0 100644
+--- a/app/src/main/cpp/develop/render/RenderResources.cpp
++++ b/app/src/main/cpp/develop/render/RenderResources.cpp
+@@ -68,11 +68,14 @@ void RenderResources::createPixels(const RenderedStillContext& rendered) {
+     vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memoryProperties);
+     char cachedProp[PROP_VALUE_MAX] = {};
+     const bool preferCached = __system_property_get("debug.rawr.cached_readback", cachedProp) <= 0 || cachedProp[0] != '0';
++    const VkFormat outputFormat = rendered.outputHalf ? VK_FORMAT_R16G16B16A16_SFLOAT
++                                                      : VK_FORMAT_R8G8B8A8_UNORM;
++    const uint32_t outputBpp = rendered.outputHalf ? 8u : 4u;
+     output_ = rawrcam::vulkan::createOwnedImage(physicalDevice_, device_, rendered.width, rendered.height,
+-                                                VK_FORMAT_R8G8B8A8_UNORM,
++                                                outputFormat,
+                                                 VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+-    const uint64_t bytes64 = static_cast<uint64_t>(rendered.width) * rendered.height * 4u;
++    const uint64_t bytes64 = static_cast<uint64_t>(rendered.width) * rendered.height * outputBpp;
+     readbackBytes_ = static_cast<VkDeviceSize>(bytes64);
+     VkBufferCreateInfo bi{};
+     bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+@@ -159,8 +162,8 @@ void RenderResources::createPixels(const RenderedStillContext& rendered) {
+     }
+ }
+ bool RenderResources::ToneKey::operator==(const ToneKey& other) const noexcept {
+-    return std::tie(profile, lutId, strength, device) ==
+-           std::tie(other.profile, other.lutId, other.strength, other.device);
++    return std::tie(profile, lutId, strength, outputHalf, device) ==
++           std::tie(other.profile, other.lutId, other.strength, other.outputHalf, other.device);
+ }
+ bool RenderResources::PostDemosaicKey::operator==(const PostDemosaicKey& other) const noexcept {
+     return std::tie(width, height, fccSteps, normalized, edgeSigma, chromaBound, defringe, defringeEdge, defringeLuma,
+@@ -174,7 +177,8 @@ double RenderResources::prepareEngines(const RenderedStillContext& rendered) {
+     // rebuild only on key mismatch, build-then-swap so a failed build
+     // keeps the previous engine. Without persistence both are null
+     // here and always rebuild — identical to the old behavior.
+-    const ToneKey toneKey{rendered.colorRenderProfile, rendered.importedLutProfileId, rendered.lutStrength, device_};
++    const ToneKey toneKey{rendered.colorRenderProfile, rendered.importedLutProfileId, rendered.lutStrength,
++                          rendered.outputHalf, device_};
+     const bool tonemapMatch = tonemap_ && toneKey_ == toneKey;
+     if (!tonemapMatch) {
+         // The render LUT is only consumed when the engine is built
+@@ -190,6 +194,7 @@ double RenderResources::prepareEngines(const RenderedStillContext& rendered) {
+         tci.context.device = device_;
+         tci.shaderSpirv = reinterpret_cast<const uint32_t*>(tonemap_spv);
+         tci.shaderSpirvBytes = tonemap_spv_size;
++        tci.outputFormat = rendered.outputHalf ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;
+         // tonemap.comp's default local size (no LOCAL_X/LOCAL_Y flags in the embed).
+         tci.workgroupSizeX = 8;
+         tci.workgroupSizeY = 16;
+diff --git a/app/src/main/cpp/develop/render/RenderResources.h b/app/src/main/cpp/develop/render/RenderResources.h
+index 2d39333..32b9479 100644
+--- a/app/src/main/cpp/develop/render/RenderResources.h
++++ b/app/src/main/cpp/develop/render/RenderResources.h
+@@ -137,6 +137,7 @@ class RenderResources final {
+         rawrcam::tonemap_integration::ColorRenderProfile profile{};
+         std::string lutId;
+         float strength = 1.0f;
++        bool outputHalf = false;
+         VkDevice device = VK_NULL_HANDLE;
+         bool operator==(const ToneKey& other) const noexcept;
+     };
+diff --git a/app/src/main/cpp/develop/render/RenderedStillTypes.h b/app/src/main/cpp/develop/render/RenderedStillTypes.h
+index 6340bc3..9a3c8fd 100644
+--- a/app/src/main/cpp/develop/render/RenderedStillTypes.h
++++ b/app/src/main/cpp/develop/render/RenderedStillTypes.h
+@@ -38,6 +38,8 @@ struct RenderedStillContext {
+     uint32_t width = 0;
+     uint32_t height = 0;
+     uint32_t presentationQuarterTurns = 0;
++    // Final still output is RGBA16F for the 10-bit HEIF path; JPEG/gainmap keep RGBA8.
++    bool outputHalf = false;
+     std::array<float, 3> whiteBalanceRgb{1.0f, 1.0f, 1.0f};
+     std::array<float, 9> cameraToWorkingColumnMajor{};
+     tonemap::TonemapParams tonemapParams = tonemap::TonemapPresets::NeutralBaseline().params;
+diff --git a/app/src/main/cpp/encoding/heif/HeifCaptureWriter.cpp b/app/src/main/cpp/encoding/heif/HeifCaptureWriter.cpp
+new file mode 100644
+index 0000000..2dd1099
+--- /dev/null
++++ b/app/src/main/cpp/encoding/heif/HeifCaptureWriter.cpp
+@@ -0,0 +1,346 @@
++#include "encoding/heif/HeifCaptureWriter.h"
++
++#include <android/log.h>
++#include <libheif/heif.h>
++#include <sys/resource.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <cmath>
++#include <cstring>
++#include <mutex>
++#include <stdexcept>
++#include <vector>
++
++#include "encoding/jpeg/JpegExif.h"
++#include "encoding/jpeg/JpegIccProfile.h"
++
++namespace rawrcam::encoding::heif {
++namespace {
++
++std::once_flag g_heifInit;
++
++float halfToFloat(std::uint16_t value) {
++    const std::uint32_t sign = (value & 0x8000u) << 16u;
++    const std::uint32_t exponent = (value >> 10u) & 0x1fu;
++    const std::uint32_t mantissa = value & 0x3ffu;
++    if (exponent == 0) {
++        if (mantissa == 0) {
++            const std::uint32_t bits = sign;
++            float out;
++            std::memcpy(&out, &bits, sizeof(out));
++            return out;
++        }
++        float out = std::ldexp(static_cast<float>(mantissa), -24);
++        return sign ? -out : out;
++    }
++    if (exponent == 31u) {
++        const std::uint32_t bits = sign | 0x7f800000u | (mantissa << 13u);
++        float out;
++        std::memcpy(&out, &bits, sizeof(out));
++        return out;
++    }
++    const std::uint32_t bits = sign | ((exponent + 112u) << 23u) | (mantissa << 13u);
++    float out;
++    std::memcpy(&out, &bits, sizeof(out));
++    return out;
++}
++
++bool swapsOrientation(std::uint16_t orientation) noexcept {
++    return orientation >= 5u && orientation <= 8u;
++}
++
++void sourcePixel(std::uint16_t orientation, int outX, int outY, int srcW, int srcH, int& srcX, int& srcY) {
++    switch (orientation) {
++        case 2: srcX = srcW - 1 - outX; srcY = outY; break;
++        case 3: srcX = srcW - 1 - outX; srcY = srcH - 1 - outY; break;
++        case 4: srcX = outX; srcY = srcH - 1 - outY; break;
++        case 5: srcX = outY; srcY = outX; break;
++        case 6: srcX = outY; srcY = srcH - 1 - outX; break;
++        case 7: srcX = srcW - 1 - outY; srcY = srcH - 1 - outX; break;
++        case 8: srcX = srcW - 1 - outY; srcY = outX; break;
++        default: srcX = outX; srcY = outY; break;
++    }
++}
++
++inline std::uint8_t clampByte(float value) {
++    return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
++}
++
++struct Yuv10 {
++    float y;
++    float cb;
++    float cr;
++};
++
++Yuv10 rgbToYuv10(float r, float g, float b) noexcept {
++    r = std::clamp(r, 0.0f, 1.0f);
++    g = std::clamp(g, 0.0f, 1.0f);
++    b = std::clamp(b, 0.0f, 1.0f);
++    const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
++    const float cb = (b - y) / 1.8556f;
++    const float cr = (r - y) / 1.5748f;
++    return {y, cb, cr};
++}
++
++inline std::uint16_t encodeLimited10(float value) {
++    return static_cast<std::uint16_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 876.0f + 64.0f));
++}
++
++inline std::uint16_t encodeChroma10(float value) {
++    return static_cast<std::uint16_t>(std::lround(std::clamp(value, -0.5f, 0.5f) * 896.0f + 512.0f));
++}
++
++std::string errorText(const heif_error& error) {
++    if (error.message && error.message[0]) return error.message;
++    return "libheif error code=" + std::to_string(error.code) + " subcode=" + std::to_string(error.subcode);
++}
++
++void put16(std::uint8_t* destination, std::uint16_t value) noexcept {
++    std::memcpy(destination, &value, sizeof(value));
++}
++
++struct FdSink {
++    int fd = -1;
++    std::string error;
++};
++
++heif_error writeToFd(heif_context*, const void* data, size_t size, void* userdata) {
++    auto* sink = static_cast<FdSink*>(userdata);
++    const auto* bytes = static_cast<const std::uint8_t*>(data);
++    while (size > 0) {
++        const ssize_t written = ::write(sink->fd, bytes, size);
++        if (written < 0) {
++            if (errno == EINTR) continue;
++            sink->error = std::strerror(errno);
++            return {heif_error_Encoding_error, heif_suberror_Cannot_write_output_data, "write HEIF failed"};
++        }
++        if (written == 0) {
++            sink->error = "short write";
++            return {heif_error_Encoding_error, heif_suberror_Cannot_write_output_data, "write HEIF failed"};
++        }
++        bytes += written;
++        size -= static_cast<size_t>(written);
++    }
++    return heif_error_success;
++}
++
++}  // namespace
++
++HeifCaptureWriter::~HeifCaptureWriter() { joinWorker(); }
++
++void HeifCaptureWriter::joinWorker() {
++    if (worker_.joinable()) worker_.join();
++}
++
++bool HeifCaptureWriter::busy() const noexcept {
++    std::lock_guard<std::mutex> lock(mutex_);
++    return busy_ || completion_.has_value();
++}
++
++std::optional<jpeg::JpegWriteCompletion> HeifCaptureWriter::pollCompletion() {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (!completion_) return std::nullopt;
++    auto done = std::move(*completion_);
++    completion_.reset();
++    joinWorker();
++    return done;
++}
++
++void HeifCaptureWriter::reset() noexcept {
++    joinWorker();
++    std::lock_guard<std::mutex> lock(mutex_);
++    busy_ = false;
++    completion_.reset();
++}
++
++bool HeifCaptureWriter::start(std::uint64_t requestId, const void* rgba16f, std::size_t rgbaBytes,
++                              std::uint32_t width, std::uint32_t height, JpegCaptureContext context) {
++    if (!rgba16f || width == 0 || height == 0 || rgbaBytes != static_cast<std::size_t>(width) * height * 8u ||
++        !context.outputFd.valid()) {
++        return false;
++    }
++    {
++        std::lock_guard<std::mutex> lock(mutex_);
++        if (busy_ || completion_) return false;
++        busy_ = true;
++    }
++    try {
++        worker_ = std::thread([this, requestId, rgba16f, width, height, context = std::move(context)]() mutable {
++            ::setpriority(PRIO_PROCESS, 0, 10);
++            const auto t0 = std::chrono::steady_clock::now();
++            jpeg::JpegWriteCompletion done{};
++            done.requestId = requestId;
++            done.displayName = context.displayName;
++            const int fd = context.outputFd.get();
++            heif_context* ctx = nullptr;
++            heif_image* image = nullptr;
++            heif_encoder* encoder = nullptr;
++            heif_image_handle* handle = nullptr;
++            FdSink sink{fd, {}};
++            const auto closeOutput = [&]() {
++                double fsyncMs = 0.0;
++                if (done.error.empty() && ::fsync(fd) != 0) done.error = "fsync failed: " + std::string(std::strerror(errno));
++                struct stat st{};
++                if (done.error.empty() && ::fstat(fd, &st) == 0 && st.st_size >= 0)
++                    done.fileBytes = static_cast<std::uint64_t>(st.st_size);
++                const int released = context.outputFd.release();
++                if (released >= 0 && ::close(released) != 0 && done.error.empty())
++                    done.error = "close failed: " + std::string(std::strerror(errno));
++                done.fsyncMs = fsyncMs;
++            };
++            try {
++                std::call_once(g_heifInit, [] { (void)heif_init(nullptr); });
++                const std::uint16_t orientation = (context.exifOrientation >= 1u && context.exifOrientation <= 8u)
++                                                      ? context.exifOrientation
++                                                      : 1u;
++                const std::uint32_t outW = swapsOrientation(orientation) ? height : width;
++                const std::uint32_t outH = swapsOrientation(orientation) ? width : height;
++
++                ctx = heif_context_alloc();
++                if (!ctx) throw std::runtime_error("heif_context_alloc failed");
++                heif_error error = heif_context_get_encoder_for_format(ctx, heif_compression_HEVC, &encoder);
++                if (error.code != heif_error_Ok) throw std::runtime_error("get HEVC encoder: " + errorText(error));
++                const int heifQuality = std::clamp(context.quality - 10, 80, 90);
++                (void)heif_encoder_set_lossy_quality(encoder, heifQuality);
++                (void)heif_encoder_set_parameter_string(encoder, "preset", "fast");
++
++                error = heif_image_create(static_cast<int>(outW), static_cast<int>(outH), heif_colorspace_YCbCr,
++                                          heif_chroma_420, &image);
++                if (error.code != heif_error_Ok) throw std::runtime_error("create HEIF image: " + errorText(error));
++                const int chromaW = static_cast<int>((outW + 1u) / 2u);
++                const int chromaH = static_cast<int>((outH + 1u) / 2u);
++                error = heif_image_add_plane(image, heif_channel_Y, static_cast<int>(outW), static_cast<int>(outH), 10);
++                if (error.code == heif_error_Ok)
++                    error = heif_image_add_plane(image, heif_channel_Cb, chromaW, chromaH, 10);
++                if (error.code == heif_error_Ok)
++                    error = heif_image_add_plane(image, heif_channel_Cr, chromaW, chromaH, 10);
++                if (error.code != heif_error_Ok) throw std::runtime_error("add HEIF planes: " + errorText(error));
++
++                int strideY = 0, strideCb = 0, strideCr = 0;
++                std::uint8_t* planeY = heif_image_get_plane(image, heif_channel_Y, &strideY);
++                std::uint8_t* planeCb = heif_image_get_plane(image, heif_channel_Cb, &strideCb);
++                std::uint8_t* planeCr = heif_image_get_plane(image, heif_channel_Cr, &strideCr);
++                if (!planeY || !planeCb || !planeCr) throw std::runtime_error("HEIF plane pointer is null");
++
++                const auto* source = static_cast<const std::uint16_t*>(rgba16f);
++                const int srcW = static_cast<int>(width);
++                const int srcH = static_cast<int>(height);
++                const auto sample = [&](int outX, int outY) {
++                    int sx = 0, sy = 0;
++                    sourcePixel(orientation, outX, outY, srcW, srcH, sx, sy);
++                    const std::uint16_t* p = source + (static_cast<std::size_t>(sy) * width + sx) * 4u;
++                    const float r = halfToFloat(p[0]);
++                    const float g = halfToFloat(p[1]);
++                    const float b = halfToFloat(p[2]);
++                    return rgbToYuv10(r, g, b);
++                };
++
++                for (int by = 0; by < chromaH; ++by) {
++                    for (int bx = 0; bx < chromaW; ++bx) {
++                        float cbSum = 0.0f;
++                        float crSum = 0.0f;
++                        int count = 0;
++                        for (int dy = 0; dy < 2; ++dy) {
++                            for (int dx = 0; dx < 2; ++dx) {
++                                const int ox = bx * 2 + dx;
++                                const int oy = by * 2 + dy;
++                                if (ox >= static_cast<int>(outW) || oy >= static_cast<int>(outH)) continue;
++                                const Yuv10 yuv = sample(ox, oy);
++                                put16(planeY + static_cast<std::size_t>(oy) * static_cast<std::size_t>(strideY) +
++                                          static_cast<std::size_t>(ox) * 2u,
++                                      encodeLimited10(yuv.y));
++                                cbSum += yuv.cb;
++                                crSum += yuv.cr;
++                                ++count;
++                            }
++                        }
++                        const float divisor = static_cast<float>(std::max(count, 1));
++                        put16(planeCb + static_cast<std::size_t>(by) * static_cast<std::size_t>(strideCb) +
++                                  static_cast<std::size_t>(bx) * 2u,
++                              encodeChroma10(cbSum / divisor));
++                        put16(planeCr + static_cast<std::size_t>(by) * static_cast<std::size_t>(strideCr) +
++                                  static_cast<std::size_t>(bx) * 2u,
++                              encodeChroma10(crSum / divisor));
++                    }
++                }
++
++                const auto icc = rawrcam::encoding::jpeg::icc_detail::buildProfile(false);
++                error = heif_image_set_raw_color_profile(image, "prof", icc.data(), icc.size());
++                if (error.code != heif_error_Ok)
++                    __android_log_print(ANDROID_LOG_WARN, "RawrCamNative", "HEIF ICC profile rejected: %s",
++                                        errorText(error).c_str());
++                if (heif_color_profile_nclx* nclx = heif_nclx_color_profile_alloc()) {
++                    nclx->full_range_flag = 0;
++                    (void)heif_nclx_color_profile_set_color_primaries(nclx, 1);          // BT.709
++                    (void)heif_nclx_color_profile_set_transfer_characteristics(nclx, 13);  // sRGB
++                    (void)heif_nclx_color_profile_set_matrix_coefficients(nclx, 1);      // BT.709
++                    error = heif_image_set_nclx_color_profile(image, nclx);
++                    if (error.code != heif_error_Ok)
++                        __android_log_print(ANDROID_LOG_WARN, "RawrCamNative", "HEIF nclx rejected: %s",
++                                            errorText(error).c_str());
++                    heif_nclx_color_profile_free(nclx);
++                }
++
++                error = heif_context_encode_image(ctx, image, encoder, nullptr, &handle);
++                if (error.code != heif_error_Ok) throw std::runtime_error("encode HEIF image: " + errorText(error));
++
++                if (handle) {
++                    JpegCaptureContext exifContext = context;
++                    exifContext.exifOrientation = 1;
++                    const auto exif = rawrcam::encoding::jpeg::buildExif(exifContext, outW, outH);
++                    if (!exif.empty()) {
++                        error = heif_context_add_exif_metadata(ctx, handle, exif.data(), static_cast<int>(exif.size()));
++                        if (error.code != heif_error_Ok)
++                            __android_log_print(ANDROID_LOG_WARN, "RawrCamNative", "HEIF EXIF rejected: %s",
++                                                errorText(error).c_str());
++                    }
++                }
++
++                heif_writer writer{};
++                writer.writer_api_version = 1;
++                writer.write = &writeToFd;
++                error = heif_context_write(ctx, &writer, &sink);
++                if (error.code != heif_error_Ok)
++                    throw std::runtime_error("write HEIF: " + errorText(error) + (sink.error.empty() ? "" : " (" + sink.error + ")"));
++
++                done.success = true;
++                const auto t1 = std::chrono::steady_clock::now();
++                done.encodeMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
++                __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
++                                    "HEIF_CAPTURE_WRITE_PASS requestId=%llu name=%s %ux%u bitDepth=10"
++                                    " orientation=%u encodeMs=%.1f bytes=%llu",
++                                    static_cast<unsigned long long>(requestId), context.displayName.c_str(), outW, outH,
++                                    orientation, done.encodeMs, static_cast<unsigned long long>(done.fileBytes));
++            } catch (const std::exception& e) {
++                done.success = false;
++                done.error = e.what();
++                __android_log_print(ANDROID_LOG_ERROR, "RawrCamNative",
++                                    "HEIF_CAPTURE_WRITE_FAIL requestId=%llu name=%s error=%s",
++                                    static_cast<unsigned long long>(requestId), context.displayName.c_str(), done.error.c_str());
++            }
++
++            if (handle) heif_image_handle_release(handle);
++            if (encoder) heif_encoder_release(encoder);
++            if (image) heif_image_release(image);
++            if (ctx) heif_context_free(ctx);
++            closeOutput();
++
++            {
++                std::lock_guard<std::mutex> lock(mutex_);
++                completion_ = std::move(done);
++                busy_ = false;
++            }
++        });
++    } catch (...) {
++        std::lock_guard<std::mutex> lock(mutex_);
++        busy_ = false;
++        return false;
++    }
++    return true;
++}
++
++}  // namespace rawrcam::encoding::heif
+diff --git a/app/src/main/cpp/encoding/heif/HeifCaptureWriter.h b/app/src/main/cpp/encoding/heif/HeifCaptureWriter.h
+new file mode 100644
+index 0000000..3ad0109
+--- /dev/null
++++ b/app/src/main/cpp/encoding/heif/HeifCaptureWriter.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <mutex>
++#include <optional>
++#include <string>
++#include <thread>
++
++#include "encoding/jpeg/JpegCaptureContext.h"
++#include "encoding/jpeg/JpegCaptureWriter.h"
++
++namespace rawrcam::encoding::heif {
++
++// Writes an already-tonemapped RGBA16F still as a 10-bit HEIF (HEVC Main10,
++// 4:2:0) through libheif's x265 encoder. The output is color-converted to
++// BT.709 limited-range YCbCr, oriented in software, and carries the same ICC
++// and EXIF services as the JPEG writer.
++class HeifCaptureWriter final {
++   public:
++    HeifCaptureWriter() = default;
++    ~HeifCaptureWriter();
++
++    HeifCaptureWriter(const HeifCaptureWriter&) = delete;
++    HeifCaptureWriter& operator=(const HeifCaptureWriter&) = delete;
++
++    bool start(std::uint64_t requestId, const void* rgba16f, std::size_t rgbaBytes, std::uint32_t width,
++               std::uint32_t height, jpeg::JpegCaptureContext context);
++    std::optional<jpeg::JpegWriteCompletion> pollCompletion();
++    bool busy() const noexcept;
++    void reset() noexcept;
++
++   private:
++    void joinWorker();
++    mutable std::mutex mutex_;
++    std::thread worker_;
++    bool busy_ = false;
++    std::optional<jpeg::JpegWriteCompletion> completion_;
++};
++
++}  // namespace rawrcam::encoding::heif
+diff --git a/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h b/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h
+index c029b83..3cca96d 100644
+--- a/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h
++++ b/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h
+@@ -48,6 +48,8 @@ struct JpegCaptureContext {
+     std::optional<rawrcam::metadata::CaptureLevel> level;
+     std::optional<std::array<uint8_t, 4>> sourceExifVersion;
+     int quality = 98;
++    // Render to RGBA16F and write a 10-bit HEIF (HEVC Main10) instead of an 8-bit JPEG.
++    bool heifEnabled = false;
+     // Photo aspect ratio (num:den in sensor orientation, 0:0 = full frame): the writer
+     // crops the JPEG (and its gain map) to it; the DNG is never cropped.
+     std::uint32_t aspectNum = 0;
+diff --git a/app/src/main/cpp/jni/NativeEngineJni.cpp b/app/src/main/cpp/jni/NativeEngineJni.cpp
+index 6cef68d..2c692a8 100644
+--- a/app/src/main/cpp/jni/NativeEngineJni.cpp
++++ b/app/src/main/cpp/jni/NativeEngineJni.cpp
+@@ -776,7 +776,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePrevie
+     jfloat defringeStrength, jfloat defringeEdgeThreshold, jfloat defringeLumaFloor, jintArray denoiseModes,
+     jfloatArray denoiseStrengths, jstring captureRecipe, jfloatArray captureTone, jfloatArray captureFilmValues,
+     jintArray captureFilmEnums, jboolean captureFilmEnabled, jboolean ultraHdrEnabled, jint ultraHdrGainmapQuality,
+-    jint dngCompression, jobject gps, jfloatArray level) {
++    jint dngCompression, jobject gps, jfloatArray level, jboolean heifEnabled) {
+     const std::string deviceMake = jString(env, make);
+     const std::string deviceModel = jString(env, model);
+     const DenoiseIntent denoise = parseDenoiseSpec(env, denoiseModes, denoiseStrengths);
+@@ -803,6 +803,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePrevie
+     fillCaptureSharpening(env, jpeg, captureRecipe);
+     jpeg.output.gps = dng.gps;
+     jpeg.output.level = dng.level;
++    jpeg.output.heifEnabled = heifEnabled == JNI_TRUE;
+     return static_cast<jlong>(rawrcam::session::requestRawStillCapture(handle(h), std::move(dng), std::move(jpeg)));
+ }
+ extern "C" JNIEXPORT jlong JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_startPreparedMultiframeCapture(
+diff --git a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt
+index fbd8f77..3f1921f 100644
+--- a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt
++++ b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt
+@@ -7,6 +7,7 @@ import kotlin.math.roundToInt
+ data class RestoreCapturePreferences(
+     val jpegEnabled: Boolean,
+     val dngEnabled: Boolean = true,
++    val heifEnabled: Boolean = false,
+     val grid: GridMode,
+     val armedOverlays: Set<OverlayMode>,
+     val falseColorManual: Boolean,
+diff --git a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt
+index 30d75d1..2da80ec 100644
+--- a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt
++++ b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt
+@@ -9,6 +9,7 @@ object CaptureReducer {
+             state.copy(
+                 jpegEnabled = action.jpegEnabled,
+                 dngEnabled = action.dngEnabled,
++                heifEnabled = action.heifEnabled,
+                 grid = action.grid,
+                 armedOverlays = action.armedOverlays,
+                 falseColorManual = action.falseColorManual,
+@@ -42,14 +43,14 @@ object CaptureReducer {
+         CycleOutputFormat -> {
+             // A DNG-only lens shows DNG; the saved choice returns on other lenses.
+             if (state.capabilities.dngOnly) state
+-            else CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled).next().let {
+-                state.copy(dngEnabled = it.dng, jpegEnabled = it.jpeg)
++            else CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled, state.heifEnabled).next().let {
++                state.copy(dngEnabled = it.dng, jpegEnabled = it.jpeg, heifEnabled = it.heif)
+             }
+         }
+ 
+         is SetOutputFormat -> {
+             // A DNG-only lens shows DNG; the saved choice returns on other lenses.
+-            if (state.capabilities.dngOnly) state else state.copy(dngEnabled = action.format.dng, jpegEnabled = action.format.jpeg)
++            if (state.capabilities.dngOnly) state else state.copy(dngEnabled = action.format.dng, jpegEnabled = action.format.jpeg, heifEnabled = action.format.heif)
+         }
+ 
+         ToggleMonitorPanel -> {
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/NativeCaptureScreenController.kt b/app/src/main/kotlin/com/rawr/camera/integration/NativeCaptureScreenController.kt
+index 815320b..feb163b 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/NativeCaptureScreenController.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/NativeCaptureScreenController.kt
+@@ -472,7 +472,7 @@ class NativeCaptureScreenController(
+ 
+     private fun enqueueStillCapture(token: Any) {
+         val format = CaptureOutputFormat.from(state.value.dngEnabled, state.value.jpegEnabled,
+-                                              state.value.capabilities.dngOnly)
++                                              state.value.heifEnabled, state.value.capabilities.dngOnly)
+         // Hold starts at the press; the capture serial hands ownership to native when submission begins.
+         if (state.value.fullSizeCapture) update { it.copy(bracketHoldPresses = it.bracketHoldPresses + 1, fullSizePressSerial = it.fullSizeCaptureSerial) }
+         capturePresentation.pressed()
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt b/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt
+index 1b6a394..5c900d3 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt
+@@ -260,7 +260,8 @@ class NativePreviewEngine {
+         dngCompression: Int = 0,
+         gps: CaptureGps? = null,
+         // {pitch, roll} degrees, NaN roll = absent; null = no reading. See CaptureLevel.toNative.
+-        level: FloatArray? = null
++        level: FloatArray? = null,
++        heifEnabled: Boolean = false
+     ): Long
+ 
+     external fun pollDngWriteCompletion(handle: Long): String
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt b/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt
+index 5c2c0a4..06e2cec 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt
+@@ -93,7 +93,7 @@ class StillCaptureCoordinator(
+         val requestedAtNs = android.os.SystemClock.elapsedRealtimeNanos()
+         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_PRESS token=$requestedAtNs monoMs=${System.nanoTime() / 1e6} format=$format")
+         StillProcessingService.acquire(application, this)
+-        val snapshot = settings().copy(dngEnabled = format.dng, jpegEnabled = format.jpeg)
++        val snapshot = settings().copy(dngEnabled = format.dng, jpegEnabled = format.jpeg, heifEnabled = format.heif)
+         val releaseAssets = com.rawr.camera.settings.preferences.CaptureLutPins.acquire(
+             snapshot.userLutProfiles.firstOrNull { it.id == snapshot.selectedUserLutProfileId })
+         queuedInputs.add(CaptureInput(snapshot, CaptureTime.snapshot(), releaseAssets,
+@@ -178,7 +178,7 @@ class StillCaptureCoordinator(
+         val acquireStartedNs = if (BuildConfig.DEBUG) android.os.SystemClock.elapsedRealtimeNanos() else 0L
+         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=acquire event=begin token=${input.requestedAtNs} monoMs=${System.nanoTime() / 1e6}")
+         val multiframeFrames =
+-            if (current.experimentalMultiframeEnabled) {
++            if (current.experimentalMultiframeEnabled && !current.heifEnabled) {
+                 val tuning = current.multiframeTuning
+                 // With the flash on, native takes a burst of flash-lit frames instead of the ring's unlit ones
+                 // (and returns 0 if that fails, which falls back to a single flash still below).
+@@ -208,6 +208,7 @@ class StillCaptureCoordinator(
+                 jpegEnabled,
+                 if (multiframe) namedFrames else 0,
+                 dngEnabled = current.dngEnabled,
++                heifEnabled = current.heifEnabled,
+                 saveBaseDng = current.saveBaseDng,
+                 filmFallback = current.filmSimEnabled,
+                 recipe = CaptureRecipe.encode(current, application.filesDir)
+@@ -354,7 +355,8 @@ class StillCaptureCoordinator(
+                     deviceMake = Build.MANUFACTURER,
+                     deviceModel = DeviceNames.marketingModel(),
+                     dngDisplayName = output.jobName,
+-                    jpegDisplayName = jpegDisplayName
++                    jpegDisplayName = jpegDisplayName,
++                    heifEnabled = current.heifEnabled
+                 )
+             }
+         if (BuildConfig.DEBUG) Log.i(TAG, "CAPTURE_TIMING stage=submit_job event=end token=${input.requestedAtNs} requestId=$requestId " +
+diff --git a/app/src/main/kotlin/com/rawr/camera/model/CaptureOutputFormat.kt b/app/src/main/kotlin/com/rawr/camera/model/CaptureOutputFormat.kt
+index 4e0bca6..8395890 100644
+--- a/app/src/main/kotlin/com/rawr/camera/model/CaptureOutputFormat.kt
++++ b/app/src/main/kotlin/com/rawr/camera/model/CaptureOutputFormat.kt
+@@ -1,20 +1,25 @@
+ package com.rawr.camera.model
+ 
+ /** Primary export choice; a capture always has at least one requested format. */
+-enum class CaptureOutputFormat(val dng: Boolean, val jpeg: Boolean, val label: String) {
+-    DngAndJpeg(true, true, "DNG + JPEG"),
+-    Jpeg(false, true, "JPEG"),
+-    Dng(true, false, "DNG");
++enum class CaptureOutputFormat(val dng: Boolean, val jpeg: Boolean, val heif: Boolean, val label: String) {
++    DngAndJpeg(true, true, false, "DNG + JPEG"),
++    Jpeg(false, true, false, "JPEG"),
++    Heif(false, true, true, "HEIF 10-bit"),
++    DngAndHeif(true, true, true, "DNG + HEIF"),
++    Dng(true, false, false, "DNG");
+ 
+     fun next() = entries[(ordinal + 1) % entries.size]
++
+     companion object {
+-        fun from(dng: Boolean, jpeg: Boolean) = when {
++        fun from(dng: Boolean, jpeg: Boolean, heif: Boolean = false) = when {
++            heif -> if (dng) DngAndHeif else Heif
+             !jpeg -> Dng
+             dng -> DngAndJpeg
+             else -> Jpeg
+         }
+ 
+         /** The format a capture uses: DNG on a DNG-only (200 MP) lens, else the chosen one. */
+-        fun from(dng: Boolean, jpeg: Boolean, dngOnly: Boolean) = if (dngOnly) Dng else from(dng, jpeg)
++        fun from(dng: Boolean, jpeg: Boolean, heif: Boolean, dngOnly: Boolean) =
++            if (dngOnly) Dng else from(dng, jpeg, heif)
+     }
+ }
+diff --git a/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt b/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt
+index 4cfd2fb..74a4e31 100644
+--- a/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt
++++ b/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt
+@@ -149,6 +149,7 @@ data class CaptureUiState(
+     val photoAspect: PhotoAspect = PhotoAspect.Native,
+     val jpegEnabled: Boolean = true,
+     val dngEnabled: Boolean = true,
++    val heifEnabled: Boolean = false,
+     val grid: GridMode = GridMode.Off,
+     val exposureControl: ExposureControlState = ExposureControlState.initial(capabilities),
+     val exposureApplied: ExposureAppliedState = ExposureAppliedState.initial(capabilities),
+diff --git a/app/src/main/kotlin/com/rawr/camera/settings/architecture/SettingsEdits.kt b/app/src/main/kotlin/com/rawr/camera/settings/architecture/SettingsEdits.kt
+index 7e84a9f..aa9b8fe 100644
+--- a/app/src/main/kotlin/com/rawr/camera/settings/architecture/SettingsEdits.kt
++++ b/app/src/main/kotlin/com/rawr/camera/settings/architecture/SettingsEdits.kt
+@@ -69,6 +69,7 @@ internal fun SettingsValues.withCapturePreferenceChanges(
+ ): SettingsValues = copy(
+     jpegEnabled = if (before.jpegEnabled != after.jpegEnabled) after.jpegEnabled else jpegEnabled,
+     dngEnabled = if (before.dngEnabled != after.dngEnabled) after.dngEnabled else dngEnabled,
++    heifEnabled = if (before.heifEnabled != after.heifEnabled) after.heifEnabled else heifEnabled,
+     gridMode = if (before.grid != after.grid) after.grid else gridMode,
+     armedOverlays = if (before.armedOverlays != after.armedOverlays) after.armedOverlays else armedOverlays,
+     falseColorManual = if (before.falseColorManual != after.falseColorManual) after.falseColorManual else falseColorManual,
+@@ -90,6 +91,7 @@ internal fun SettingsValues.withCapturePreferenceChanges(
+ internal fun SettingsValues.capturePreferences() = com.rawr.camera.architecture.RestoreCapturePreferences(
+     jpegEnabled = jpegEnabled,
+     dngEnabled = dngEnabled,
++    heifEnabled = heifEnabled,
+     grid = gridMode,
+     armedOverlays = armedOverlays,
+     falseColorManual = falseColorManual,
+diff --git a/app/src/main/kotlin/com/rawr/camera/settings/model/SettingsModels.kt b/app/src/main/kotlin/com/rawr/camera/settings/model/SettingsModels.kt
+index 00af460..66e04de 100644
+--- a/app/src/main/kotlin/com/rawr/camera/settings/model/SettingsModels.kt
++++ b/app/src/main/kotlin/com/rawr/camera/settings/model/SettingsModels.kt
+@@ -641,6 +641,7 @@ data class SettingsValues(
+     val controlSurfaceStyle: ControlSurfaceStyle = ControlSurfaceStyle.Basic,
+     val jpegEnabled: Boolean = true,
+     val dngEnabled: Boolean = true,
++    val heifEnabled: Boolean = false,
+     val dngCompressionId: String = "dng.lossless",
+     val gridMode: GridMode = GridMode.Thirds,
+     /** Capture-screen DCP shortcut next to the lens selector. */
+diff --git a/app/src/main/kotlin/com/rawr/camera/settings/preferences/SettingsPreferencesRepository.kt b/app/src/main/kotlin/com/rawr/camera/settings/preferences/SettingsPreferencesRepository.kt
+index 641ee38..00ae4bf 100644
+--- a/app/src/main/kotlin/com/rawr/camera/settings/preferences/SettingsPreferencesRepository.kt
++++ b/app/src/main/kotlin/com/rawr/camera/settings/preferences/SettingsPreferencesRepository.kt
+@@ -505,6 +505,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
+             controlSurfaceStyle = enumOrDefault(p[Keys.controlSurfaceStyle], d.controlSurfaceStyle),
+             jpegEnabled = p[Keys.jpegEnabled] ?: d.jpegEnabled,
+             dngEnabled = (p[Keys.dngEnabled] ?: true) || p[Keys.jpegEnabled] == false,
++            heifEnabled = p[Keys.heifEnabled] ?: d.heifEnabled,
+             dngCompressionId =
+                 p[Keys.dngCompressionId]?.takeIf { it == "dng.uncompressed" || it == "dng.lossless" }
+                     ?: d.dngCompressionId,
+@@ -725,6 +726,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
+         p.remove(Keys.captureControlLayout)
+         p[Keys.jpegEnabled] = v.jpegEnabled
+         p[Keys.dngEnabled] = v.dngEnabled || !v.jpegEnabled
++        p[Keys.heifEnabled] = v.heifEnabled
+         p[Keys.dngCompressionId] = v.dngCompressionId
+         p[Keys.saveBaseDng] = v.saveBaseDng
+         p[Keys.gridMode] = v.gridMode.name
+@@ -1040,6 +1042,7 @@ class SettingsPreferencesRepository(context: Context, private val defaults: Sett
+         val captureControlLayout = stringPreferencesKey("capture_control_layout")
+         val jpegEnabled = booleanPreferencesKey("capture_jpeg_enabled")
+         val dngEnabled = booleanPreferencesKey("capture_dng_enabled")
++        val heifEnabled = booleanPreferencesKey("capture_heif_enabled")
+         val dngCompressionId = stringPreferencesKey("capture_dng_compression_id")
+         val saveBaseDng = booleanPreferencesKey("capture_save_base_dng")
+         val gridMode = stringPreferencesKey("capture_grid_mode")
+diff --git a/app/src/main/kotlin/com/rawr/camera/storage/GalleryMediaStore.kt b/app/src/main/kotlin/com/rawr/camera/storage/GalleryMediaStore.kt
+index daa051f..a12d998 100644
+--- a/app/src/main/kotlin/com/rawr/camera/storage/GalleryMediaStore.kt
++++ b/app/src/main/kotlin/com/rawr/camera/storage/GalleryMediaStore.kt
+@@ -24,7 +24,7 @@ class GalleryMediaStore(private val context: Context) {
+         val selection =
+             "(${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? OR ${MediaStore.Images.Media.DISPLAY_NAME} LIKE ?) AND " +
+                 "${MediaStore.Images.Media.IS_PENDING} = 0"
+-        val selectionArgs = arrayOf("RAWR_%.jpg", "RAWR_%.dng")
++        val selectionArgs = arrayOf("RAWR_%.jpg", "RAWR_%.heic", "RAWR_%.hif", "RAWR_%.dng")
+         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+         val newest = context.contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+             val rows = buildList {
+@@ -32,7 +32,10 @@ class GalleryMediaStore(private val context: Context) {
+             }
+             val first = rows.firstOrNull() ?: return@use null
+             val base = first.second.substringBeforeLast('.')
+-            (rows.firstOrNull { it.second.endsWith(".jpg", true) && it.second.substringBeforeLast('.') == base } ?: first)
++            (rows.firstOrNull {
++                (it.second.endsWith(".jpg", true) || it.second.endsWith(".heic", true) ||
++                    it.second.endsWith(".hif", true)) && it.second.substringBeforeLast('.') == base
++            } ?: first)
+         } ?: return rememberedJpeg()
+         return Uri.withAppendedPath(collection, newest.first.toString())
+     }
+diff --git a/app/src/main/kotlin/com/rawr/camera/storage/StillOutputStore.kt b/app/src/main/kotlin/com/rawr/camera/storage/StillOutputStore.kt
+index 7f475c5..b8ae534 100644
+--- a/app/src/main/kotlin/com/rawr/camera/storage/StillOutputStore.kt
++++ b/app/src/main/kotlin/com/rawr/camera/storage/StillOutputStore.kt
+@@ -95,7 +95,8 @@ class StillOutputStore(
+         dngEnabled: Boolean = true,
+         saveBaseDng: Boolean = true,
+         filmFallback: Boolean = false,
+-        recipe: String = ""
++        recipe: String = "",
++        heifEnabled: Boolean = false
+     ): PreparedCapture? {
+         val base = captureBaseName(wallClockMillis)
+         val destination = CaptureSaveLocation.fromId(saveLocationId)
+@@ -111,7 +112,10 @@ class StillOutputStore(
+                 dng = if ((!multiframe && (dngEnabled || conditional)) || (multiframe && dngEnabled && saveBaseDng))
+                     target("$base.dng", "image/x-adobe-dng") else null,
+                 mergedDng = if (multiframe && (dngEnabled || conditional)) target("$base$suffix.dng", "image/x-adobe-dng") else null,
+-                jpeg = if (jpegEnabled) target("$base$suffix.jpg", "image/jpeg") else null,
++                jpeg = if (jpegEnabled) {
++                    if (heifEnabled) target("$base$suffix.heic", "image/heif")
++                    else target("$base$suffix.jpg", "image/jpeg")
++                } else null,
+                 jobName = "$base.dng", multiframe = multiframe, conditionalDng = conditional,
+                 capturedAt = wallClockMillis, recipe = recipe
+             )
+diff --git a/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt b/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt
+index 6ce8051..8ea0372 100644
+--- a/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt
++++ b/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt
+@@ -80,7 +80,7 @@ internal fun CaptureTopBar(
+             TopBarSlot {
+                 // A DNG-only (200 MP) lens pins the button to DNG; the saved choice returns on other lenses.
+                 val dngOnly = state.capabilities.dngOnly
+-                val format = com.rawr.camera.model.CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled, dngOnly)
++                val format = com.rawr.camera.model.CaptureOutputFormat.from(state.dngEnabled, state.jpegEnabled, state.heifEnabled, dngOnly)
+                 TextButton(
+                     onClick = {
+                         haptics.selection()
+@@ -99,6 +99,8 @@ internal fun CaptureTopBar(
+                             com.rawr.camera.model.CaptureOutputFormat.Dng -> "DNG"
+                             com.rawr.camera.model.CaptureOutputFormat.DngAndJpeg -> "DNG +\nJPEG"
+                             com.rawr.camera.model.CaptureOutputFormat.Jpeg -> "JPEG"
++                            com.rawr.camera.model.CaptureOutputFormat.Heif -> "HEIF"
++                            com.rawr.camera.model.CaptureOutputFormat.DngAndHeif -> "DNG +\nHEIF"
+                         }),
+                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                         lineHeight = 13.sp,
