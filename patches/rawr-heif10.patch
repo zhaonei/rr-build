@@ -282,10 +282,10 @@ index 6340bc3..9a3c8fd 100644
      tonemap::TonemapParams tonemapParams = tonemap::TonemapPresets::NeutralBaseline().params;
 diff --git a/app/src/main/cpp/encoding/heif/HeifCaptureWriter.cpp b/app/src/main/cpp/encoding/heif/HeifCaptureWriter.cpp
 new file mode 100644
-index 0000000..1c672ca
+index 0000000..af95807
 --- /dev/null
 +++ b/app/src/main/cpp/encoding/heif/HeifCaptureWriter.cpp
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,342 @@
 +#include "encoding/heif/HeifCaptureWriter.h"
 +
 +#include <android/log.h>
@@ -352,10 +352,6 @@ index 0000000..1c672ca
 +        case 8: srcX = srcW - 1 - outY; srcY = outX; break;
 +        default: srcX = outX; srcY = outY; break;
 +    }
-+}
-+
-+inline std::uint8_t clampByte(float value) {
-+    return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
 +}
 +
 +struct Yuv10 {
@@ -782,6 +778,29 @@ index 1b6a394..5c900d3 100644
      ): Long
  
      external fun pollDngWriteCompletion(handle: Long): String
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt b/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
+index 968f227..180b91a 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
+@@ -507,7 +507,8 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
+         ultraHdrEnabled: Boolean = false,
+         ultraHdrGainmapQuality: Int = 95,
+         gps: CaptureGps? = null,
+-        level: CaptureLevel? = null
++        level: CaptureLevel? = null,
++        heifEnabled: Boolean = false
+     ): Long {
+         val subsampling = subsamplingCode(jpegChromaSubsamplingId)
+         val demosaic = demosaicCode(demosaicAlgorithm)
+@@ -544,7 +545,7 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
+             denoiseStrengths,
+             captureRecipe, captureTone, captureFilmValues, captureFilmEnums, captureFilmEnabled,
+             ultraHdrEnabled, ultraHdrGainmapQuality.coerceIn(1, 100),
+-            dngCompressionCode(dngCompressionId), gps, level?.toNative()
++            dngCompressionCode(dngCompressionId), gps, level?.toNative(), heifEnabled
+         )
+     }
+ 
 diff --git a/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt b/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt
 index 5c2c0a4..06e2cec 100644
 --- a/app/src/main/kotlin/com/rawr/camera/integration/StillCaptureCoordinator.kt
@@ -1003,25 +1022,3 @@ index 6ce8051..8ea0372 100644
                          }),
                          textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                          lineHeight = 13.sp,
-diff --git a/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt b/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
---- a/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
-+++ b/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
-@@ -507,7 +507,8 @@
-         ultraHdrEnabled: Boolean = false,
-         ultraHdrGainmapQuality: Int = 95,
-         gps: CaptureGps? = null,
--        level: CaptureLevel? = null
-+        level: CaptureLevel? = null,
-+        heifEnabled: Boolean = false
-     ): Long {
-         val subsampling = subsamplingCode(jpegChromaSubsamplingId)
-         val demosaic = demosaicCode(demosaicAlgorithm)
-@@ -544,7 +545,7 @@
-             denoiseStrengths,
-             captureRecipe, captureTone, captureFilmValues, captureFilmEnums, captureFilmEnabled,
-             ultraHdrEnabled, ultraHdrGainmapQuality.coerceIn(1, 100),
--            dngCompressionCode(dngCompressionId), gps, level?.toNative()
-+            dngCompressionCode(dngCompressionId), gps, level?.toNative(), heifEnabled
-         )
-     }
- 
