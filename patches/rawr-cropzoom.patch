@@ -1,0 +1,678 @@
+diff --git a/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp b/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp
+index dd96e97..8588301 100644
+--- a/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp
++++ b/app/src/main/cpp/capture/single/SingleFrameCaptureContextBuilder.cpp
+@@ -138,7 +138,7 @@ develop::rendered::RenderedStillContext makeSingleFrameRenderContext(
+             const uint64_t pixels = uint64_t(rendered.width) * rendered.height;
+             if (uh.fullResMap && uh.gamma == 1.0f && uh.gainMapMinLog2 == 0.0f && uh.gainMapMaxLog2 > 0.0f &&
+                 uh.offsetSdr > 0.0f && uh.offsetHdr > 0.0f && !(output.aspectNum && output.aspectDen) &&
+-                pixels <= color::kGainMapFitMaxPixels)
++                !(output.zoomNum > output.zoomDen) && pixels <= color::kGainMapFitMaxPixels)
+                 rendered.gainMapFitParams = uh;
+         }
+         rendered.cfaPattern = captured.metadata.cameraContext->rawPreviewCfa;
+diff --git a/app/src/main/cpp/encoding/jpeg/JpegAspectCrop.h b/app/src/main/cpp/encoding/jpeg/JpegAspectCrop.h
+index 5425a4c..9a1c4dd 100644
+--- a/app/src/main/cpp/encoding/jpeg/JpegAspectCrop.h
++++ b/app/src/main/cpp/encoding/jpeg/JpegAspectCrop.h
+@@ -31,6 +31,22 @@ inline PixelCrop aspectCrop(std::uint32_t width, std::uint32_t height, std::uint
+     return c;
+ }
+ 
++// Centred zoom crop of a window: divides both dimensions by num/den (>= 1) and
++// keeps an even origin and size. A zoom <= 1 or a degenerate result leaves it unchanged.
++inline PixelCrop zoomCrop(const PixelCrop& c, std::uint32_t num, std::uint32_t den) {
++    if (den == 0 || num <= den || c.width < 2 || c.height < 2) return c;
++    const auto nw = std::uint32_t(std::uint64_t(c.width) * den / num) & ~1u;
++    const auto nh = std::uint32_t(std::uint64_t(c.height) * den / num) & ~1u;
++    if (nw < 2 || nh < 2) return c;
++    return {(c.x + (c.width - nw) / 2u) & ~1u, (c.y + (c.height - nh) / 2u) & ~1u, nw, nh};
++}
++
++// The JPEG still crop: the aspect window first, then the centre zoom inside it.
++inline PixelCrop stillCrop(std::uint32_t width, std::uint32_t height, std::uint32_t aspectNum,
++                           std::uint32_t aspectDen, std::uint32_t zoomNum, std::uint32_t zoomDen) {
++    return zoomCrop(aspectCrop(width, height, aspectNum, aspectDen), zoomNum, zoomDen);
++}
++
+ // The same window in an image of another size (the Ultra HDR gain map).
+ inline PixelCrop scaledCrop(const PixelCrop& c, std::uint32_t fromW, std::uint32_t fromH, std::uint32_t toW,
+                             std::uint32_t toH) {
+diff --git a/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h b/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h
+index 729376f..da6d9a5 100644
+--- a/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h
++++ b/app/src/main/cpp/encoding/jpeg/JpegCaptureContext.h
+@@ -52,6 +52,10 @@ struct JpegCaptureContext {
+     // crops the JPEG (and its gain map) to it; the DNG is never cropped.
+     std::uint32_t aspectNum = 0;
+     std::uint32_t aspectDen = 0;
++    // Centre crop zoom (num:den, 1:1 = none) applied after the aspect crop to the
++    // JPEG and its gain map; the DNG keeps the full frame.
++    std::uint32_t zoomNum = 1;
++    std::uint32_t zoomDen = 1;
+     ChromaSubsampling subsampling = ChromaSubsampling::Yuv420;
+     // Requested by the app; the capture job resolves it (film/log renders stay sRGB) before rendering.
+     OutputGamut outputGamut = OutputGamut::SRgb;
+diff --git a/app/src/main/cpp/encoding/jpeg/JpegCaptureWriter.cpp b/app/src/main/cpp/encoding/jpeg/JpegCaptureWriter.cpp
+index 31452ad..3b46efd 100644
+--- a/app/src/main/cpp/encoding/jpeg/JpegCaptureWriter.cpp
++++ b/app/src/main/cpp/encoding/jpeg/JpegCaptureWriter.cpp
+@@ -239,18 +239,17 @@ bool JpegCaptureWriter::start(std::uint64_t requestId, const void* rgba8, std::s
+     std::vector<unsigned char> aspectPixels;
+     // The crop copies the image (hundreds of MB at 200 MP): an allocation failure must release the writer.
+     try {
+-        if (context.aspectNum && context.aspectDen) {
+-            const auto crop = aspectCrop(width, height, context.aspectNum, context.aspectDen);
+-            if (crop.width != width || crop.height != height) {
+-                aspectPixels = cropPlanes(pixels, width, height, 1, crop);
+-                __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
+-                                    "JPEG_ASPECT_CROP requestId=%llu aspect=%u:%u %ux%u -> %ux%u",
+-                                    (unsigned long long)requestId, context.aspectNum, context.aspectDen, width, height,
+-                                    crop.width, crop.height);
+-                pixels = aspectPixels.data();
+-                width = crop.width;
+-                height = crop.height;
+-            }
++        const auto crop = stillCrop(width, height, context.aspectNum, context.aspectDen,
++                                    context.zoomNum, context.zoomDen);
++        if (crop.width != width || crop.height != height) {
++            aspectPixels = cropPlanes(pixels, width, height, 1, crop);
++            __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
++                                "JPEG_ASPECT_CROP requestId=%llu aspect=%u:%u zoom=%u:%u %ux%u -> %ux%u",
++                                (unsigned long long)requestId, context.aspectNum, context.aspectDen,
++                                context.zoomNum, context.zoomDen, width, height, crop.width, crop.height);
++            pixels = aspectPixels.data();
++            width = crop.width;
++            height = crop.height;
+         }
+         worker_ = std::thread([this, requestId, pixels, width, height, aspectPixels = std::move(aspectPixels),
+                                context = std::move(context)]() mutable {
+@@ -422,25 +421,25 @@ bool JpegCaptureWriter::startUltraHdr(std::uint64_t requestId, const void* rgba8
+     std::vector<unsigned char> aspectPixels, aspectMap;
+     // The crop copies the image (hundreds of MB at 200 MP): an allocation failure must release the writer.
+     try {
+-        if (context.aspectNum && context.aspectDen) {
+-            const auto crop = aspectCrop(width, height, context.aspectNum, context.aspectDen);
+-            if (crop.width != width || crop.height != height) {
+-                const auto mapCrop = scaledCrop(crop, width, height, mapWidth, mapHeight);
+-                aspectPixels = cropPlanes(pixels, width, height, 1, crop);
+-                // GPU-fitted capture-colour maps arrive as one fitted plane:
+-                // the chromaticity plane was already folded into the remap.
+-                aspectMap = cropPlanes(mapPixels, mapWidth, mapHeight, mapHasChromaticityPlane ? 2u : 1u, mapCrop);
+-                __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
+-                                    "JPEG_ASPECT_CROP requestId=%llu aspect=%u:%u %ux%u -> %ux%u map %ux%u -> %ux%u",
+-                                    (unsigned long long)requestId, context.aspectNum, context.aspectDen, width, height,
+-                                    crop.width, crop.height, mapWidth, mapHeight, mapCrop.width, mapCrop.height);
+-                pixels = aspectPixels.data();
+-                width = crop.width;
+-                height = crop.height;
+-                mapPixels = aspectMap.data();
+-                mapWidth = mapCrop.width;
+-                mapHeight = mapCrop.height;
+-            }
++        const auto crop = stillCrop(width, height, context.aspectNum, context.aspectDen,
++                                    context.zoomNum, context.zoomDen);
++        if (crop.width != width || crop.height != height) {
++            const auto mapCrop = scaledCrop(crop, width, height, mapWidth, mapHeight);
++            aspectPixels = cropPlanes(pixels, width, height, 1, crop);
++            // GPU-fitted capture-colour maps arrive as one fitted plane:
++            // the chromaticity plane was already folded into the remap.
++            aspectMap = cropPlanes(mapPixels, mapWidth, mapHeight, mapHasChromaticityPlane ? 2u : 1u, mapCrop);
++            __android_log_print(ANDROID_LOG_INFO, "RawrCamNative",
++                                "JPEG_ASPECT_CROP requestId=%llu aspect=%u:%u zoom=%u:%u %ux%u -> %ux%u map %ux%u -> %ux%u",
++                                (unsigned long long)requestId, context.aspectNum, context.aspectDen,
++                                context.zoomNum, context.zoomDen, width, height, crop.width, crop.height,
++                                mapWidth, mapHeight, mapCrop.width, mapCrop.height);
++            pixels = aspectPixels.data();
++            width = crop.width;
++            height = crop.height;
++            mapPixels = aspectMap.data();
++            mapWidth = mapCrop.width;
++            mapHeight = mapCrop.height;
+         }
+         worker_ = std::thread([this, requestId, pixels, width, height, mapPixels, mapWidth, mapHeight, mapQuality,
+                                hasCaptureColor, aspectPixels = std::move(aspectPixels),
+diff --git a/app/src/main/cpp/encoding/jpeg/JpegExif.cpp b/app/src/main/cpp/encoding/jpeg/JpegExif.cpp
+index c80b4f0..ad5b6a3 100644
+--- a/app/src/main/cpp/encoding/jpeg/JpegExif.cpp
++++ b/app/src/main/cpp/encoding/jpeg/JpegExif.cpp
+@@ -179,11 +179,19 @@ std::vector<unsigned char> buildExif(const JpegCaptureContext& c, std::uint32_t
+     const auto lens = lensMetadataForJpeg(c, generatedLens);
+     if (lens.focalLength35mm && *lens.focalLength35mm > 0)
+         exif.push_back({0xA405, 3, 1, shortData(*lens.focalLength35mm)});
+-    if (c.digitalZoomRatio && (*c.digitalZoomRatio)[1] != 0) {
+-        std::vector<unsigned char> ratio;
+-        put32(ratio, (*c.digitalZoomRatio)[0]);
+-        put32(ratio, (*c.digitalZoomRatio)[1]);
+-        exif.push_back({0xA404, 5, 1, ratio});
++    if (c.digitalZoomRatio || (c.zoomNum > c.zoomDen && c.zoomDen != 0)) {
++        std::uint32_t zoomNum = c.digitalZoomRatio ? (*c.digitalZoomRatio)[0] : 1u;
++        std::uint32_t zoomDen = c.digitalZoomRatio ? (*c.digitalZoomRatio)[1] : 1u;
++        if (zoomDen != 0 && c.zoomDen != 0 && c.zoomNum > c.zoomDen) {
++            zoomNum *= c.zoomNum;
++            zoomDen *= c.zoomDen;
++        }
++        if (zoomDen != 0) {
++            std::vector<unsigned char> ratio;
++            put32(ratio, zoomNum);
++            put32(ratio, zoomDen);
++            exif.push_back({0xA404, 5, 1, ratio});
++        }
+     }
+     if (c.lensSpecification) {
+         std::vector<unsigned char> spec;
+diff --git a/app/src/main/cpp/jni/NativeEngineJni.cpp b/app/src/main/cpp/jni/NativeEngineJni.cpp
+index 43fa66a..bf39925 100644
+--- a/app/src/main/cpp/jni/NativeEngineJni.cpp
++++ b/app/src/main/cpp/jni/NativeEngineJni.cpp
+@@ -158,6 +158,9 @@ using rawrcam::jni::DenoiseIntent;
+ // into each capture's JPEG context at the shutter, so a later change never reaches it.
+ std::atomic<uint32_t> gPhotoAspectNum{0};
+ std::atomic<uint32_t> gPhotoAspectDen{0};
++// Photo crop zoom for the next shutters, frozen into the JPEG context at the shutter.
++std::atomic<uint32_t> gPhotoZoomNum{1};
++std::atomic<uint32_t> gPhotoZoomDen{1};
+ // JPEG output primaries (Display P3 when set), frozen into each capture at the shutter the same way.
+ std::atomic<bool> gPhotoDisplayP3{false};
+ using rawrcam::jni::parseDenoiseSpec;
+@@ -182,6 +185,8 @@ void fillJpegContext(JNIEnv* env, rawrcam::capture::JpegCaptureRequest& jpeg, ji
+     jpeg.output.quality = quality;
+     jpeg.output.aspectNum = gPhotoAspectNum.load(std::memory_order_relaxed);
+     jpeg.output.aspectDen = gPhotoAspectDen.load(std::memory_order_relaxed);
++    jpeg.output.zoomNum = gPhotoZoomNum.load(std::memory_order_relaxed);
++    jpeg.output.zoomDen = gPhotoZoomDen.load(std::memory_order_relaxed);
+     jpeg.develop = rawrcam::jni::readCaptureDevelopSettings(
+         {pipelineDiagnosticsEnabled, colorRenderProfile, jString(env, importedLutProfileId), dualAutoContrast,
+          dualContrastPercent, fccSteps, defringeEnabled, defringeStrength, defringeEdgeThreshold, defringeLumaFloor,
+@@ -206,6 +211,12 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
+     gPhotoAspectNum.store(valid ? static_cast<uint32_t>(num) : 0u, std::memory_order_relaxed);
+     gPhotoAspectDen.store(valid ? static_cast<uint32_t>(den) : 0u, std::memory_order_relaxed);
+ }
++extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setPhotoZoom(
++    JNIEnv*, jobject, jint num, jint den) {
++    const bool valid = num > 0 && den > 0;
++    gPhotoZoomNum.store(valid ? static_cast<uint32_t>(num) : 1u, std::memory_order_relaxed);
++    gPhotoZoomDen.store(valid ? static_cast<uint32_t>(den) : 1u, std::memory_order_relaxed);
++}
+ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setPhotoDisplayP3(
+     JNIEnv*, jobject, jboolean enabled) {
+     gPhotoDisplayP3.store(enabled == JNI_TRUE, std::memory_order_relaxed);
+@@ -249,11 +260,14 @@ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreview
+     rawrcam::session::releaseVideoProcessing(handle(h));
+ }
+ extern "C" JNIEXPORT void JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_setVideoPreviewCrop(
+-    JNIEnv*, jobject, jlong h, jint width, jint height, jint aspectNum, jint aspectDen) {
++    JNIEnv*, jobject, jlong h, jint width, jint height, jint aspectNum, jint aspectDen, jint zoomNum,
++    jint zoomDen) {
+     rawrcam::session::setVideoPreviewCropOut(handle(h), static_cast<uint32_t>(std::max(width, 0)),
+                                              static_cast<uint32_t>(std::max(height, 0)),
+                                              static_cast<uint32_t>(std::max(aspectNum, 0)),
+-                                             static_cast<uint32_t>(std::max(aspectDen, 0)));
++                                             static_cast<uint32_t>(std::max(aspectDen, 0)),
++                                             static_cast<uint32_t>(std::max(zoomNum, 0)),
++                                             static_cast<uint32_t>(std::max(zoomDen, 0)));
+ }
+ extern "C" JNIEXPORT jstring JNICALL Java_com_rawr_camera_integration_NativePreviewEngine_videoStats(JNIEnv* env,
+                                                                                                      jobject, jlong h) {
+diff --git a/app/src/main/cpp/jni/SessionEngineApi.cpp b/app/src/main/cpp/jni/SessionEngineApi.cpp
+index 89c5f4c..fcd42a9 100644
+--- a/app/src/main/cpp/jni/SessionEngineApi.cpp
++++ b/app/src/main/cpp/jni/SessionEngineApi.cpp
+@@ -36,8 +36,8 @@ void releaseVideoProcessing(EngineHandle h) noexcept {
+     if (h) engine(h)->releaseVideoProcessing();
+ }
+ void setVideoPreviewCropOut(EngineHandle h, uint32_t width, uint32_t height, uint32_t aspectNum,
+-                            uint32_t aspectDen) noexcept {
+-    if (h) engine(h)->setVideoPreviewCropOut(width, height, aspectNum, aspectDen);
++                            uint32_t aspectDen, uint32_t zoomNum, uint32_t zoomDen) noexcept {
++    if (h) engine(h)->setVideoPreviewCropOut(width, height, aspectNum, aspectDen, zoomNum, zoomDen);
+ }
+ std::string videoStats(EngineHandle h) { return h ? engine(h)->videoStats() : std::string("{}"); }
+ void setVideoImageSettings(EngineHandle h, const rawrcam::video::VideoProcessingConfig& config) noexcept {
+diff --git a/app/src/main/cpp/jni/SessionEngineApi.h b/app/src/main/cpp/jni/SessionEngineApi.h
+index b696037..dac40a2 100644
+--- a/app/src/main/cpp/jni/SessionEngineApi.h
++++ b/app/src/main/cpp/jni/SessionEngineApi.h
+@@ -24,7 +24,7 @@ bool setSurface(EngineHandle handle, JNIEnv* env, jobject surface, int rotation)
+ bool setVideoSurface(EngineHandle handle, JNIEnv* env, jobject surface, uint32_t width, uint32_t height,
+                      uint32_t bitDepth) noexcept;
+ void setVideoPreviewCropOut(EngineHandle handle, uint32_t width, uint32_t height, uint32_t aspectNum = 0,
+-                            uint32_t aspectDen = 0) noexcept;
++                            uint32_t aspectDen = 0, uint32_t zoomNum = 1, uint32_t zoomDen = 1) noexcept;
+ void requestVideoPrewarm(EngineHandle handle, uint32_t width, uint32_t height, uint32_t bitDepth) noexcept;
+ void releaseVideoProcessing(EngineHandle handle) noexcept;
+ std::string videoStats(EngineHandle handle);
+diff --git a/app/src/main/cpp/pipeline/FrameSubmitCoordinator.cpp b/app/src/main/cpp/pipeline/FrameSubmitCoordinator.cpp
+index 90d06d7..d8d2c9d 100644
+--- a/app/src/main/cpp/pipeline/FrameSubmitCoordinator.cpp
++++ b/app/src/main/cpp/pipeline/FrameSubmitCoordinator.cpp
+@@ -811,6 +811,7 @@ FrameSubmitCoordinator::RecordedSubmit FrameSubmitCoordinator::recordSubmitComma
+     recordInput.distortionCorrectionEnabled = distortionCorrectionEnabled_.load(std::memory_order_relaxed);
+     recordInput.videoCropOutWidth = videoCropOutWidth_.load(std::memory_order_relaxed);
+     recordInput.videoCropOutHeight = videoCropOutHeight_.load(std::memory_order_relaxed);
++    recordInput.videoCropAllowReduce = videoCropAllowReduce_.load(std::memory_order_relaxed);
+     recordInput.videoHighFps = videoHighFps_.load(std::memory_order_relaxed);
+     recordInput.filmEnabled = filmSimEnabled_;
+     recordInput.filmLook = filmLook_;
+diff --git a/app/src/main/cpp/pipeline/FrameSubmitCoordinator.h b/app/src/main/cpp/pipeline/FrameSubmitCoordinator.h
+index c2b27bc..0cc09e1 100644
+--- a/app/src/main/cpp/pipeline/FrameSubmitCoordinator.h
++++ b/app/src/main/cpp/pipeline/FrameSubmitCoordinator.h
+@@ -133,9 +133,10 @@ class FrameSubmitCoordinator final {
+     // Written on the camera worker, read on the submit thread.
+     // Video mode above 30 fps: frame inside the high-fps sensor mode's image area.
+     void setVideoHighFps(bool value) noexcept { videoHighFps_.store(value, std::memory_order_relaxed); }
+-    void setVideoPreviewCropOut(uint32_t width, uint32_t height) noexcept {
++    void setVideoPreviewCropOut(uint32_t width, uint32_t height, bool allowReduce = true) noexcept {
+         videoCropOutWidth_.store(width, std::memory_order_relaxed);
+         videoCropOutHeight_.store(height, std::memory_order_relaxed);
++        videoCropAllowReduce_.store(allowReduce, std::memory_order_relaxed);
+     }
+     // Preview-only downsample divisor (2..4, default 2). Per-frame, no
+     // restart or engine rebuild: the arena stays sized for 2.
+@@ -329,6 +330,7 @@ class FrameSubmitCoordinator final {
+     std::atomic<uint32_t> videoCropOutWidth_{0};
+     std::atomic<bool> videoHighFps_{false};
+     std::atomic<uint32_t> videoCropOutHeight_{0};
++    std::atomic<bool> videoCropAllowReduce_{true};
+     spektrafilm_native::FilmLook filmLook_{};
+     uint32_t viewfinderDivisor_ = 2;
+     std::string colorMode_ = "auto";
+diff --git a/app/src/main/cpp/pipeline/RawDevelopRecorder.cpp b/app/src/main/cpp/pipeline/RawDevelopRecorder.cpp
+index 60145bb..aa320c3 100644
+--- a/app/src/main/cpp/pipeline/RawDevelopRecorder.cpp
++++ b/app/src/main/cpp/pipeline/RawDevelopRecorder.cpp
+@@ -695,7 +695,7 @@ RawDevelopRecordResult RawDevelopRecorder::record(const RawDevelopRecordInput& i
+         const auto kept = context ? rawrcam::video::contextKeptArea(in.rawWidth, in.rawHeight, *context, in.videoHighFps)
+                                   : rawrcam::video::VideoKeptArea{};
+         const auto full = rawrcam::video::videoSourceRect(in.rawWidth, in.rawHeight, in.videoCropOutWidth,
+-                                                          in.videoCropOutHeight, kept);
++                                                          in.videoCropOutHeight, kept, in.videoCropAllowReduce);
+         if (full.width != 0) {
+             previewCrop = rawrcam::video::scaleVideoSourceRect(full, in.rawWidth, in.rawHeight, in.previewWidth,
+                                                                in.previewHeight);
+diff --git a/app/src/main/cpp/pipeline/RawDevelopRecorder.h b/app/src/main/cpp/pipeline/RawDevelopRecorder.h
+index d6d8816..70e479c 100644
+--- a/app/src/main/cpp/pipeline/RawDevelopRecorder.h
++++ b/app/src/main/cpp/pipeline/RawDevelopRecorder.h
+@@ -121,6 +121,9 @@ struct RawDevelopRecordInput {
+     // Multiframe on a buffer-direct frame: fills the ring straight from the import buffer where the bridge copy would
+     // run, so the bridge is skipped (unset: the ring takes the bridge copy afterwards).
+     std::function<void(VkBuffer buffer, uint32_t rowLengthPixels)> pushMultiframeFromBuffer{};
++    // Photo crop zoom passes an already-cropped source size; keep the 2x Bayer
++    // reduction rule from doubling it back to an uncropped window.
++    bool videoCropAllowReduce = true;
+ };
+ 
+ struct RawDevelopRecordResult {
+diff --git a/app/src/main/cpp/session/SessionEngine.cpp b/app/src/main/cpp/session/SessionEngine.cpp
+index 2c8b5eb..8495145 100644
+--- a/app/src/main/cpp/session/SessionEngine.cpp
++++ b/app/src/main/cpp/session/SessionEngine.cpp
+@@ -101,8 +101,9 @@ SessionEngine::SessionEngine(std::string filesDir) : filesDir_(std::move(filesDi
+         lastCameraContext_ = std::make_shared<const rawrcam::metadata::CameraContextMetadata>(metadata);
+         // Recordings frame inside the image area: padded raw edges stay out.
+         videoSession_.setKeptArea(videoKeptAreaLocked(metadata));
+-        // An Open Gate aspect crop follows the new lens's image area.
+-        if (configured && videoCropBaseWidth_ == 0 && videoAspectNum_ != 0) applyVideoCropLocked();
++        // An Open Gate aspect crop or crop zoom follows the new lens's image area.
++        if (configured && videoCropBaseWidth_ == 0 && (videoAspectNum_ != 0 || videoZoomActiveLocked()))
++            applyVideoCropLocked();
+         profileReaderUsage_ = metadata.rawReaderUsage;
+         profileMaxImages_ = metadata.rawBufferCount;
+         profileReaderProbe_ = metadata.rawBufferTestFirst;
+@@ -330,12 +331,16 @@ bool SessionEngine::setVideoSurface(JNIEnv* env, jobject surfaceObj, uint32_t wi
+     }
+ }
+ 
+-void SessionEngine::setVideoPreviewCropOut(uint32_t width, uint32_t height, uint32_t aspectNum, uint32_t aspectDen) {
++void SessionEngine::setVideoPreviewCropOut(uint32_t width, uint32_t height, uint32_t aspectNum, uint32_t aspectDen,
++                                           uint32_t zoomNum, uint32_t zoomDen) {
+     std::lock_guard<std::mutex> lock(mu_);
+     videoCropBaseWidth_ = width;
+     videoCropBaseHeight_ = height;
+     videoAspectNum_ = aspectNum;
+     videoAspectDen_ = aspectDen;
++    if (zoomNum == 0 || zoomDen == 0) zoomNum = zoomDen = 1;
++    videoZoomNum_ = zoomNum;
++    videoZoomDen_ = zoomDen;
+     applyVideoCropLocked();
+ }
+ 
+@@ -348,19 +353,27 @@ void SessionEngine::videoFrameLocked(uint32_t& width, uint32_t& height) const {
+         height = (kept.valid() ? kept.height : rawH) & ~1u;
+     }
+     rawrcam::video::videoAspectFit(width, height, videoAspectNum_, videoAspectDen_);
++    if (videoZoomActiveLocked()) {
++        const auto zoomW = uint32_t(uint64_t(width) * videoZoomDen_ / videoZoomNum_) & ~1u;
++        const auto zoomH = uint32_t(uint64_t(height) * videoZoomDen_ / videoZoomNum_) & ~1u;
++        if (zoomW >= 2 && zoomH >= 2) {
++            width = zoomW;
++            height = zoomH;
++        }
++    }
+ }
+ 
+ void SessionEngine::applyVideoCropLocked() {
+     uint32_t width = videoCropBaseWidth_, height = videoCropBaseHeight_;
+     const bool aspect = videoAspectNum_ != 0 && videoAspectDen_ != 0;
+-    if ((width != 0 && height != 0) || aspect) {
++    if ((width != 0 && height != 0) || aspect || videoZoomActiveLocked()) {
+         videoFrameLocked(width, height);
+     } else {
+         width = height = 0;
+     }
+     videoCropOutWidth_ = width;
+     videoCropOutHeight_ = height;
+-    realtime_.coordinator().setVideoPreviewCropOut(width, height);
++    realtime_.coordinator().setVideoPreviewCropOut(width, height, !videoZoomActiveLocked());
+     swapchainRenderer_.resetLogging();
+ }
+ 
+@@ -392,7 +405,8 @@ rawrcam::geometry::SourceCropRect SessionEngine::previewVideoCropRectLocked() co
+     const uint32_t previewH = realtime_.previewHeight();
+     if (rawW < 2 || rawH < 2 || previewW == 0 || previewH == 0) return crop;
+     const auto kept = lastCameraContext_ ? videoKeptAreaLocked(*lastCameraContext_) : rawrcam::video::VideoKeptArea{};
+-    const auto full = rawrcam::video::videoSourceRect(rawW, rawH, videoCropOutWidth_, videoCropOutHeight_, kept);
++    const auto full = rawrcam::video::videoSourceRect(rawW, rawH, videoCropOutWidth_, videoCropOutHeight_, kept,
++                                                      !videoZoomActiveLocked());
+     if (full.width == 0) return crop;
+     auto scaled = rawrcam::video::scaleVideoSourceRect(full, rawW, rawH, previewW, previewH);
+     if (scaled.width == 0) return crop;
+diff --git a/app/src/main/cpp/session/SessionEngine.h b/app/src/main/cpp/session/SessionEngine.h
+index 97bd903..8cb6346 100644
+--- a/app/src/main/cpp/session/SessionEngine.h
++++ b/app/src/main/cpp/session/SessionEngine.h
+@@ -61,9 +61,11 @@ class SessionEngine {
+     // Idle video-mode preview crop: recording output size (0 = full frame).
+     // Shows exactly the record window in the viewfinder before recording
+     // starts, so framing never jumps. No-op for Open Gate (already full).
+-    // Base record frame (1920x1080, 3840x2160, or 0x0 = Open Gate) and the
+-    // aspect crop inside it (0:0 = none). 0x0 with no aspect clears the crop.
+-    void setVideoPreviewCropOut(uint32_t width, uint32_t height, uint32_t aspectNum = 0, uint32_t aspectDen = 0);
++    // Base record frame (1920x1080, 3840x2160, or 0x0 = Open Gate), the
++    // aspect crop inside it (0:0 = none), and the photo centre crop zoom
++    // (1:1 = none). 0x0 with no aspect and no zoom clears the crop.
++    void setVideoPreviewCropOut(uint32_t width, uint32_t height, uint32_t aspectNum = 0, uint32_t aspectDen = 0,
++                                uint32_t zoomNum = 1, uint32_t zoomDen = 1);
+     // Video mode above 30 fps: frame inside the high-fps sensor mode's image area (image.cropEdgesHighFps).
+     void setVideoHighFps(bool high);
+     // Keeps the recording processing for this size (0x0 = full RAW, Open
+@@ -307,6 +309,11 @@ class SessionEngine {
+     uint32_t videoCropBaseHeight_ = 0;
+     uint32_t videoAspectNum_ = 0;
+     uint32_t videoAspectDen_ = 0;
++    uint32_t videoZoomNum_ = 1;
++    uint32_t videoZoomDen_ = 1;
++    [[nodiscard]] bool videoZoomActiveLocked() const noexcept {
++        return videoZoomDen_ != 0 && videoZoomNum_ > videoZoomDen_;
++    }
+     void applyVideoCropLocked();
+     // Base frame (0x0 = the image area) with the aspect crop applied.
+     void videoFrameLocked(uint32_t& width, uint32_t& height) const;
+diff --git a/app/src/main/kotlin/com/rawr/camera/CaptureViewModel.kt b/app/src/main/kotlin/com/rawr/camera/CaptureViewModel.kt
+index c711999..a52acaf 100644
+--- a/app/src/main/kotlin/com/rawr/camera/CaptureViewModel.kt
++++ b/app/src/main/kotlin/com/rawr/camera/CaptureViewModel.kt
+@@ -206,9 +206,9 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
+             }
+         }
+         viewModelScope.launch {
+-            // The aspect picked in the top bar: viewfinder crop and prewarm follow it
++            // The aspect and crop zoom picked in the top bar: viewfinder crop and prewarm follow them
+             // (never mid-recording; the picker is locked then anyway).
+-            controller.state.map { it.videoAspect to it.photoAspect }.distinctUntilChanged().collect {
++            controller.state.map { Triple(it.videoAspect, it.photoAspect, it.photoZoom) }.distinctUntilChanged().collect {
+                 if (!videoSelectionLocked())
+                     settingsSync.updatePreviewCrop(controller.state.value.captureMode, controller.state.value.videoResolution)
+             }
+diff --git a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt
+index fbd8f77..d14d802 100644
+--- a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt
++++ b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureActions.kt
+@@ -66,6 +66,8 @@ data class SetVideoAspect(val value: com.rawr.camera.video.VideoAspect) : Presen
+ 
+ data class SetPhotoAspect(val value: com.rawr.camera.model.PhotoAspect) : PresentationCaptureAction
+ 
++data object CyclePhotoZoom : PresentationCaptureAction
++
+ /** Cycles the self-timer Off → 3s → 5s → 10s → Off; cancels any active countdown. */
+ data object CycleSelfTimer : PresentationCaptureAction
+ 
+diff --git a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt
+index 30d75d1..7f63e2f 100644
+--- a/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt
++++ b/app/src/main/kotlin/com/rawr/camera/architecture/CaptureReducer.kt
+@@ -115,6 +115,7 @@ object CaptureReducer {
+         }
+ 
+         is SetPhotoAspect -> state.copy(photoAspect = action.value)
++        CyclePhotoZoom -> if (state.captureMode == CaptureMode.Photo) state.copy(photoZoom = state.photoZoom.next()) else state
+         is SetVideoAspect -> if (state.captureMode == CaptureMode.Video) state.copy(videoAspect = action.value) else state
+         ToggleVideoLog -> if (state.captureMode == CaptureMode.Video) state.copy(videoLogEnabled = !state.videoLogEnabled) else state
+ 
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/CaptureSettingsSync.kt b/app/src/main/kotlin/com/rawr/camera/integration/CaptureSettingsSync.kt
+index 259f30f..9e510e6 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/CaptureSettingsSync.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/CaptureSettingsSync.kt
+@@ -209,17 +209,28 @@ internal class CaptureSettingsSync(
+         // aspect with the same rule, for the viewfinder and the prewarm.
+         val state = controller.state.value
+         val photo = state.photoAspect
+-        val photoCrop = mode == CaptureMode.Photo && photo != com.rawr.camera.model.PhotoAspect.Native
++        val photoAspectCrop = mode == CaptureMode.Photo && photo != com.rawr.camera.model.PhotoAspect.Native
++        val photoZoom = if (mode == CaptureMode.Photo) state.photoZoom else com.rawr.camera.model.PhotoZoom.One
++        val photoCrop = photoAspectCrop || photoZoom != com.rawr.camera.model.PhotoZoom.One
+         // Photo: the JPEG crop goes native at once; the viewfinder shows the same frame
+-        // (the image area at that aspect, as the video Open Gate crop does).
+-        previewCoordinator.setPhotoAspect(if (photoCrop) photo.num else 0, if (photoCrop) photo.den else 0)
+-        val request = when {
+-            photoCrop -> com.rawr.camera.video.VideoCropRequest(0, 0, photo.num, photo.den)
+-            mode != CaptureMode.Video -> null
+-            else -> com.rawr.camera.video.videoCropRequest(resolution, state.videoAspect)
+-        }
+-        if (request == null) previewCoordinator.clearVideoPreviewCrop()
+-        else previewCoordinator.setVideoPreviewCropOut(request.width, request.height, request.num, request.den)
++        // (the image area at that aspect and crop zoom, as the video Open Gate crop does).
++        previewCoordinator.setPhotoAspect(if (photoAspectCrop) photo.num else 0, if (photoAspectCrop) photo.den else 0)
++        previewCoordinator.setPhotoZoom(photoZoom.num, photoZoom.den)
++        if (mode == CaptureMode.Photo) {
++            if (photoCrop)
++                previewCoordinator.setVideoPreviewCropOut(
++                    0, 0, if (photoAspectCrop) photo.num else 0, if (photoAspectCrop) photo.den else 0,
++                    photoZoom.num, photoZoom.den
++                )
++            else previewCoordinator.clearVideoPreviewCrop()
++        } else {
++            val request = when {
++                mode != CaptureMode.Video -> null
++                else -> com.rawr.camera.video.videoCropRequest(resolution, state.videoAspect)
++            }
++            if (request == null) previewCoordinator.clearVideoPreviewCrop()
++            else previewCoordinator.setVideoPreviewCropOut(request.width, request.height, request.num, request.den)
++        }
+         prewarmVideo(mode, resolution)
+     }
+ 
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt b/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt
+index 1572cf4..8f1eff6 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/NativePreviewEngine.kt
+@@ -33,9 +33,11 @@ class NativePreviewEngine {
+     external fun setVideoSurface(handle: Long, surface: Surface?, width: Int, height: Int, bitDepth: Int): Boolean
+     /** Photo aspect for the next shutters (JPEG crop); 0:0 = full frame. Thread-safe, no posting needed. */
+     external fun setPhotoAspect(num: Int, den: Int)
++    /** Photo centre crop zoom for the next shutters (JPEG crop); 1:1 = no zoom. Thread-safe. */
++    external fun setPhotoZoom(num: Int, den: Int)
+     /** JPEG output primaries for the next shutters: false = sRGB, true = Display P3. Thread-safe. */
+     external fun setPhotoDisplayP3(enabled: Boolean)
+-    external fun setVideoPreviewCrop(handle: Long, width: Int, height: Int, aspectNum: Int, aspectDen: Int)
++    external fun setVideoPreviewCrop(handle: Long, width: Int, height: Int, aspectNum: Int, aspectDen: Int, zoomNum: Int, zoomDen: Int)
+     external fun prewarmVideo(handle: Long, width: Int, height: Int, bitDepth: Int)
+     external fun releaseVideoProcessing(handle: Long)
+     external fun videoStats(handle: Long): String
+diff --git a/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt b/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
+index 3965cd4..16dc088 100644
+--- a/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
++++ b/app/src/main/kotlin/com/rawr/camera/integration/RawPreviewCoordinator.kt
+@@ -42,16 +42,20 @@ class RawPreviewCoordinator(application: Application) : AutoCloseable {
+      * submit path and focus/face mapping pick it up for subsequent frames.
+      */
+     /** [width]x[height] 0x0 with an aspect = Open Gate (the image area) cropped to that aspect. */
+-    fun setVideoPreviewCropOut(width: Int, height: Int, aspectNum: Int = 0, aspectDen: Int = 0) =
+-        postNative { native.setVideoPreviewCrop(nativeHandle, width, height, aspectNum, aspectDen) }
++    fun setVideoPreviewCropOut(width: Int, height: Int, aspectNum: Int = 0, aspectDen: Int = 0,
++                              zoomNum: Int = 1, zoomDen: Int = 1) =
++        postNative { native.setVideoPreviewCrop(nativeHandle, width, height, aspectNum, aspectDen, zoomNum, zoomDen) }
+ 
+     /** Frozen into each capture at the shutter, so it is set at once rather than posted. */
+     fun setPhotoAspect(num: Int, den: Int) = native.setPhotoAspect(num, den)
+ 
++    /** Frozen into each capture at the shutter, like the aspect. */
++    fun setPhotoZoom(num: Int, den: Int) = native.setPhotoZoom(num, den)
++
+     /** Frozen into each capture at the shutter, like the aspect. */
+     fun setPhotoDisplayP3(enabled: Boolean) = native.setPhotoDisplayP3(enabled)
+ 
+-    fun clearVideoPreviewCrop() = postNative { native.setVideoPreviewCrop(nativeHandle, 0, 0, 0, 0) }
++    fun clearVideoPreviewCrop() = postNative { native.setVideoPreviewCrop(nativeHandle, 0, 0, 0, 0, 1, 1) }
+ 
+     /**
+      * Keeps the recording pipeline for this size (0x0 = Open Gate) built so
+diff --git a/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt b/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt
+index 4cfd2fb..b305801 100644
+--- a/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt
++++ b/app/src/main/kotlin/com/rawr/camera/model/CaptureState.kt
+@@ -147,6 +147,8 @@ data class CaptureUiState(
+     val videoAspect: com.rawr.camera.video.VideoAspect = com.rawr.camera.video.VideoAspect.Native,
+     /** Photo aspect ratio; crops the JPEG, never the DNG. */
+     val photoAspect: PhotoAspect = PhotoAspect.Native,
++    /** Centre crop zoom for the JPEG and viewfinder; the DNG keeps the full frame. */
++    val photoZoom: PhotoZoom = PhotoZoom.One,
+     val jpegEnabled: Boolean = true,
+     val dngEnabled: Boolean = true,
+     val grid: GridMode = GridMode.Off,
+diff --git a/app/src/main/kotlin/com/rawr/camera/model/PhotoZoom.kt b/app/src/main/kotlin/com/rawr/camera/model/PhotoZoom.kt
+new file mode 100644
+index 0000000..1543488
+--- /dev/null
++++ b/app/src/main/kotlin/com/rawr/camera/model/PhotoZoom.kt
+@@ -0,0 +1,11 @@
++package com.rawr.camera.model
++
++/** Centre crop zoom for photo captures and the viewfinder. DNG keeps the full sensor frame. */
++enum class PhotoZoom(val num: Int, val den: Int, val label: String) {
++    One(100, 100, "1.0x"),
++    OneTwo(120, 100, "1.2x"),
++    OneFive(150, 100, "1.5x"),
++    Two(200, 100, "2.0x");
++
++    fun next(): PhotoZoom = entries[(ordinal + 1) % entries.size]
++}
+diff --git a/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt b/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt
+index 6ce8051..dcbe028 100644
+--- a/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt
++++ b/app/src/main/kotlin/com/rawr/camera/ui/CaptureTopBar.kt
+@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
+ import com.rawr.camera.architecture.CancelSelfTimer
+ import com.rawr.camera.architecture.CaptureDispatch
+ import com.rawr.camera.architecture.CycleOutputFormat
++import com.rawr.camera.architecture.CyclePhotoZoom
+ import com.rawr.camera.architecture.CycleSelfTimer
+ import com.rawr.camera.architecture.SetFlashMode
+ import com.rawr.camera.architecture.SetVideoTorch
+@@ -115,6 +116,9 @@ internal fun CaptureTopBar(
+             SelfTimerTopBarChoice(state, dispatch, enabled = controlsEnabled, font = font)
+         }
+         TopBarSlot { FlashTopBarButton(state, dispatch, controlsEnabled, font) }
++        if (state.captureMode == CaptureMode.Photo) {
++            TopBarSlot { PhotoZoomTopBarButton(state, dispatch, controlsEnabled, font) }
++        }
+         TopBarSlot { AspectTopBarButton(state, onOpenAspect, controlsEnabled && !videoLocked, font) }
+         TopBarSlot {
+             IconToggleButton(
+@@ -275,6 +279,51 @@ private fun FlashTopBarButton(
+     }
+ }
+ 
++/** Photo crop zoom; cycles 1.0x → 1.2x → 1.5x → 2.0x. */
++@Composable
++private fun PhotoZoomTopBarButton(
++    state: CaptureUiState,
++    dispatch: CaptureDispatch,
++    enabled: Boolean,
++    font: androidx.compose.ui.text.font.FontFamily?
++) {
++    val haptics = LocalCaptureHaptics.current
++    val zoom = state.photoZoom
++    val active = zoom != com.rawr.camera.model.PhotoZoom.One
++    TextButton(
++        onClick = { haptics.selection(); dispatch(CyclePhotoZoom) },
++        enabled = enabled,
++        modifier = Modifier.size(48.dp).testTag("topbar_zoom")
++            .semantics {
++                contentDescription = "Photo crop zoom ${zoom.label}. Tap to cycle 1.0x, 1.2x, 1.5x, 2.0x."
++            },
++        contentPadding = PaddingValues(0.dp)
++    ) {
++        Column(horizontalAlignment = Alignment.CenterHorizontally) {
++            Text(
++                tr(zoom.label),
++                color = if (active) CaptureColors.Accent else CaptureColors.Muted,
++                fontFamily = font,
++                fontSize = 11.sp,
++                lineHeight = 12.sp,
++                fontWeight = FontWeight.Bold,
++                maxLines = 1,
++                modifier = Modifier.uprightInLandscape(state.orientation)
++            )
++            Text(
++                tr("ZOOM"),
++                color = if (active) CaptureColors.Accent else CaptureColors.Muted,
++                fontFamily = font,
++                fontSize = 8.sp,
++                lineHeight = 9.sp,
++                fontWeight = FontWeight.Bold,
++                maxLines = 1,
++                modifier = Modifier.uprightInLandscape(state.orientation)
++            )
++        }
++    }
++}
++
+ /** Photo aspect ratio (JPEG crop) or the video aspect ratio; opens the aspect palette. */
+ @Composable
+ private fun AspectTopBarButton(
+diff --git a/native/video_pipeline/include/video_pipeline/VideoCrop.h b/native/video_pipeline/include/video_pipeline/VideoCrop.h
+index a132fd5..69153f5 100644
+--- a/native/video_pipeline/include/video_pipeline/VideoCrop.h
++++ b/native/video_pipeline/include/video_pipeline/VideoCrop.h
+@@ -20,10 +20,11 @@ struct VideoSourceRect {
+ // Source rect in full-RAW pixels for a recording output size. Returns an
+ // empty rect (width/height 0) when the output does not fit the sensor.
+ [[nodiscard]] inline VideoSourceRect videoSourceRect(uint32_t rawWidth, uint32_t rawHeight,
+-                                                     uint32_t outWidth, uint32_t outHeight) noexcept {
++                                                     uint32_t outWidth, uint32_t outHeight,
++                                                     bool allowReduce = true) noexcept {
+     VideoSourceRect rect{};
+     const bool reduce =
+-        uint64_t(outWidth) * 2u <= rawWidth && uint64_t(outHeight) * 2u <= rawHeight;
++        allowReduce && uint64_t(outWidth) * 2u <= rawWidth && uint64_t(outHeight) * 2u <= rawHeight;
+     const uint32_t sourceWidth = reduce ? outWidth * 2u : outWidth;
+     const uint32_t sourceHeight = reduce ? outHeight * 2u : outHeight;
+     if (sourceWidth == 0 || sourceHeight == 0 || sourceWidth > rawWidth || sourceHeight > rawHeight)
+@@ -62,10 +63,11 @@ struct VideoKeptArea {
+ // edges never reach a recording or its preview. An empty kept area is the
+ // whole RAW (the rule above, unchanged).
+ [[nodiscard]] inline VideoSourceRect videoSourceRect(uint32_t rawWidth, uint32_t rawHeight, uint32_t outWidth,
+-                                                     uint32_t outHeight, const VideoKeptArea& kept) noexcept {
++                                                     uint32_t outHeight, const VideoKeptArea& kept,
++                                                     bool allowReduce = true) noexcept {
+     if (!kept.valid() || uint64_t(kept.x) + kept.width > rawWidth || uint64_t(kept.y) + kept.height > rawHeight)
+-        return videoSourceRect(rawWidth, rawHeight, outWidth, outHeight);
+-    VideoSourceRect rect = videoSourceRect(kept.width, kept.height, outWidth, outHeight);
++        return videoSourceRect(rawWidth, rawHeight, outWidth, outHeight, allowReduce);
++    VideoSourceRect rect = videoSourceRect(kept.width, kept.height, outWidth, outHeight, allowReduce);
+     if (rect.width == 0) return rect;
+     rect.x += kept.x;
+     rect.y += kept.y;
