@@ -52,7 +52,6 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          yes | sdkmanager --licenses
           sdkmanager platform-tools 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
 
       - name: Set up Gradle
