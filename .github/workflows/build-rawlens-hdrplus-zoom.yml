@@ -1,0 +1,108 @@
+name: Build RawLens HDR+ Zoom APK
+
+on:
+  push:
+    branches:
+      - rawlens-hdrplus-zoom
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  android-apk:
+    name: RawLens HDR+ Zoom (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out build recipe (this repo)
+        uses: actions/checkout@v4
+
+      - name: Check out RawLens latest source with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: matthew777777/RawLens
+          ref: 42b61383831a2b23030ce03b7e44e66fdfad8650
+          path: src
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Apply RawLens HDR+ crop zoom patch
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git -C src apply --whitespace=nowarn "$GITHUB_WORKSPACE/patches/rawlens-hdrplus-zoom.patch"
+          git -C src status --short
+
+      - name: Set up JDK 27
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '27'
+
+      - name: Set up Android SDK, platform 37, NDK 27 and CMake 3.22.1
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-37
+            build-tools;37.0.0
+            ndk;27.0.12077973
+            cmake;3.22.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore Gradle and native caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            src/.gradle
+            src/app/.cxx
+          key: rawlens-hdrzoom-${{ runner.os }}-${{ hashFiles('patches/rawlens-hdrplus-zoom.patch', 'src/app/build.gradle.kts') }}-v1
+          restore-keys: |
+            rawlens-hdrzoom-${{ runner.os }}-
+
+      - name: Assemble RawLens GitHub release APK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          cd src
+          chmod +x gradlew
+          ./gradlew assembleGithubRelease -PfreezeVersion --stacktrace --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          APK=$(find app/build/outputs/apk/github/release -maxdepth 1 -type f -name '*arm64-v8a*.apk' | head -n 1)
+          if [ -z "$APK" ]; then APK=$(find app/build/outputs/apk/github/release -maxdepth 1 -type f -name '*.apk' | head -n 1); fi
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/dist/RawLens-HDRPlusZoom-arm64-v8a-release.apk"
+          sha256sum "$GITHUB_WORKSPACE/dist/RawLens-HDRPlusZoom-arm64-v8a-release.apk" \
+            > "$GITHUB_WORKSPACE/dist/RawLens-HDRPlusZoom-arm64-v8a-release.apk.sha256"
+          ls -lh "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RawLens-HDRPlusZoom-arm64-v8a-release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Create GitHub Release with APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          TAG="rawlens-hdrplus-zoom-r${{ github.run_number }}"
+          APK="$GITHUB_WORKSPACE/dist/RawLens-HDRPlusZoom-arm64-v8a-release.apk"
+          gh release create "$TAG" "$APK" "$APK.sha256" \
+            --title "RawLens HDR+ Zoom Android release r${{ github.run_number }}" \
+            --notes "Release-signed (debug key fallback) arm64-v8a build of RawLens commit 42b61383831a2b23030ce03b7e44e66fdfad8650 with HDR+ merge crop zoom 1.0x / 1.2x / 1.5x / 2.0x. The HDR+ chip reuses the LK-R zoom chip position and style, shows while HDR+ is the active photo merge, scales the viewfinder, crops JPEG/JXL, and writes HDR+ DNG crop tags." \
+            --prerelease
+          echo "APK_URL=https://github.com/${{ github.repository }}/releases/download/$TAG/RawLens-HDRPlusZoom-arm64-v8a-release.apk" >> "$GITHUB_STEP_SUMMARY"

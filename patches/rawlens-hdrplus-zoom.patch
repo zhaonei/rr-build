@@ -1,0 +1,207 @@
+diff --git a/app/src/main/java/com/matthew/rawlens/BurstMergeRunner.kt b/app/src/main/java/com/matthew/rawlens/BurstMergeRunner.kt
+index 685f9d1..f53acea 100644
+--- a/app/src/main/java/com/matthew/rawlens/BurstMergeRunner.kt
++++ b/app/src/main/java/com/matthew/rawlens/BurstMergeRunner.kt
+@@ -332,6 +332,8 @@ internal class BurstMergeRunner(private val appContext: Context) {
+         val outputs = ArrayList<String>()
+         val provenance = offlineHdrPlusProvenance(frames.map { it.metadata }, decision,
+             processor.lastTimings, processor.lastMotion, mergeMs)
++        OutputCrop.addZoom(refMeta, inputs.hdrPlus.zoom.factor)
++        try {
+         if (format.includesDng) {
+             // Same store MainActivity's DNG toggle writes (single shared
+             // preferences file): offline merges honor the user's choice.
+@@ -373,6 +375,9 @@ internal class BurstMergeRunner(private val appContext: Context) {
+         }
+         return Completed(outputs, keptFrames.size, frames.size, mergeMs,
+             merged.width, merged.height)
++        } finally {
++            OutputCrop.removeZoom(refMeta)
++        }
+     }
+ 
+     companion object {
+diff --git a/app/src/main/java/com/matthew/rawlens/HdrPlusSettings.kt b/app/src/main/java/com/matthew/rawlens/HdrPlusSettings.kt
+index e441d03..2785d56 100644
+--- a/app/src/main/java/com/matthew/rawlens/HdrPlusSettings.kt
++++ b/app/src/main/java/com/matthew/rawlens/HdrPlusSettings.kt
+@@ -45,7 +45,9 @@ data class HdrPlusSettings(
+      * the quick tile cycles AUTO -> HQ -> FAST -> AUTO; [highQuality]
+      * holds the manual choice while auto is off. Disabled by default.
+      */
+-    val autoQuality: Boolean = false
++    val autoQuality: Boolean = false,
++    /** Centre crop zoom applied when the merge is saved; 1× keeps the full frame. */
++    val zoom: HdrPlusZoom = HdrPlusZoom.X1
+ ) {
+     init {
+         require(strength.isFinite() && strength in MIN_STRENGTH..MAX_STRENGTH) {
+@@ -64,7 +66,8 @@ data class HdrPlusSettings(
+         "hdr_plus_high_quality" to highQuality,
+         "hdr_plus_keep_source_burst" to keepSourceBurst,
+         "hdr_plus_auto_strength" to autoStrength,
+-        "hdr_plus_auto_quality" to autoQuality
++        "hdr_plus_auto_quality" to autoQuality,
++        "hdr_plus_zoom" to zoom.name
+     )
+ 
+     fun quickText(count: Int, buffered: Int, available: Boolean?, busy: Boolean, zsl: Boolean = true): String = "HDR+\n" + when {
+@@ -85,7 +88,8 @@ data class HdrPlusSettings(
+             highQuality = values["hdr_plus_high_quality"] as? Boolean ?: true,
+             keepSourceBurst = values["hdr_plus_keep_source_burst"] as? Boolean ?: false,
+             autoStrength = values["hdr_plus_auto_strength"] as? Boolean ?: false,
+-            autoQuality = values["hdr_plus_auto_quality"] as? Boolean ?: false
++            autoQuality = values["hdr_plus_auto_quality"] as? Boolean ?: false,
++            zoom = HdrPlusZoom.entries.firstOrNull { it.name == values["hdr_plus_zoom"] } ?: HdrPlusZoom.X1
+         )
+         const val MIN_ZSL_FRAMES = 1
+         const val MIN_MERGE_FRAMES = 2
+diff --git a/app/src/main/java/com/matthew/rawlens/HdrPlusZoom.kt b/app/src/main/java/com/matthew/rawlens/HdrPlusZoom.kt
+new file mode 100644
+index 0000000..7ee5a34
+--- /dev/null
++++ b/app/src/main/java/com/matthew/rawlens/HdrPlusZoom.kt
+@@ -0,0 +1,18 @@
++// SPDX-FileCopyrightText: 2026 RawLens contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++package com.matthew.rawlens
++
++/**
++ * HDR+ crop zoom: the merged result is framed to a centre crop, like the LK-R zoom chip.
++ * The DNG keeps the full sensor with DefaultCropOrigin / DefaultCropSize; JPEG and JXL
++ * are cropped to the same frame.
++ */
++enum class HdrPlusZoom(val factor: Float, val label: String) {
++    X1(1f, "1×"),
++    X12(1.2f, "1.2×"),
++    X15(1.5f, "1.5×"),
++    X20(2f, "2×");
++
++    fun nextZoom(): HdrPlusZoom = entries[(ordinal + 1) % entries.size]
++}
+diff --git a/app/src/main/java/com/matthew/rawlens/LkrZoomControls.kt b/app/src/main/java/com/matthew/rawlens/LkrZoomControls.kt
+index fefaa05..40ea412 100644
+--- a/app/src/main/java/com/matthew/rawlens/LkrZoomControls.kt
++++ b/app/src/main/java/com/matthew/rawlens/LkrZoomControls.kt
+@@ -24,6 +24,15 @@ internal fun MainActivity.redmiRootMode(): LapisRootProfile.Mode =
+  */
+ internal fun MainActivity.wireLkrZoomChip() {
+     findViewById<TextView>(R.id.lkrZoomChip).setOnClickListener { chip ->
++        if (hdrPlusSettings.enabled && !mfsrSettings.enabled) {
++            val next = hdrPlusSettings.zoom.nextZoom()
++            if (applyHdrPlusSettings(hdrPlusSettings.copy(zoom = next))) {
++                chip.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
++                setStatus("HDR+ ZOOM ${next.label}")
++                updateLkrZoomChip()
++            }
++            return@setOnClickListener
++        }
+         val next = mfsrSettings.lkrZoom.nextZoom()
+         if (applyMfsrSettings(mfsrSettings.copy(lkrZoom = next))) {
+             chip.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+@@ -70,7 +79,8 @@ internal fun MainActivity.updateLkrZoomChip() {
+     val res = findViewById<TextView>(R.id.lkrResChip)
+     val shown = !isVideoMode && mfsrSettings.isOn(MfsrEngine.LKR)
+     val kbShown = !isVideoMode && mfsrSettings.isOn(MfsrEngine.MFSR)
+-    chip.visibility = if (shown) View.VISIBLE else View.GONE
++    val hdrShown = !isVideoMode && hdrPlusSettings.enabled && !mfsrSettings.enabled
++    chip.visibility = if (shown || hdrShown) View.VISIBLE else View.GONE
+     val showResolution = shown || kbShown
+     res?.visibility = if (showResolution) View.VISIBLE else View.GONE
+     modeButton.compact = showResolution
+@@ -82,9 +92,12 @@ internal fun MainActivity.updateLkrZoomChip() {
+     (chip as? RotatingContent)?.contentRotation = controlRotationDegrees
+     (res as? RotatingContent)?.contentRotation = controlRotationDegrees
+     val zoom = if (shown) mfsrSettings.lkrZoom else LkrZoom.X1
+-    chip.text = "SR ${zoom.label}"
+-    chip.contentDescription = "LK-R zoom ${zoom.label}. Tap to cycle 1×, 1.5×, 2×."
+-    val zoomed = zoom != LkrZoom.X1
++    val hdrZoom = if (hdrShown) hdrPlusSettings.zoom else HdrPlusZoom.X1
++    chip.text = if (hdrShown) "HDR+ ${hdrZoom.label}" else "SR ${zoom.label}"
++    chip.contentDescription = if (hdrShown)
++        "HDR+ zoom ${hdrZoom.label}. Tap to cycle 1×, 1.2×, 1.5×, 2×."
++    else "LK-R zoom ${zoom.label}. Tap to cycle 1×, 1.5×, 2×."
++    val zoomed = if (hdrShown) hdrZoom != HdrPlusZoom.X1 else zoom != LkrZoom.X1
+     chip.setBackgroundResource(if (zoomed) R.drawable.control_chip_active else R.drawable.control_chip)
+     chip.setTextColor(getColor(if (zoomed) R.color.accent_dark else R.color.text_primary))
+     if (res != null) {
+@@ -95,10 +108,11 @@ internal fun MainActivity.updateLkrZoomChip() {
+         res.setBackgroundResource(if (fullRes) R.drawable.control_chip_round_active else R.drawable.control_chip_round)
+         res.setTextColor(getColor(if (fullRes) R.color.accent_dark else R.color.text_primary))
+     }
+-    if (shown || kbShown) seatScopeSlot()
+-    // Crop mode (per lens) scales the view on top of the LK-R zoom, as the saved photo is cropped on top of it.
++    if (shown || kbShown || hdrShown) seatScopeSlot()
++    // Crop mode (per lens) scales the view on top of the merge zoom, as the saved photo is cropped on top of it.
+     val crop = if (isVideoMode) 1f else controllerIfReady?.outputCropFactor() ?: 1f
+-    applyLkrPreviewZoom(zoom.factor * crop)
++    val mergeZoom = if (hdrShown) hdrZoom.factor else if (shown) zoom.factor else 1f
++    applyLkrPreviewZoom(mergeZoom * crop)
+ }
+ 
+ /** Centre-scales every viewfinder surface (the parent frame clips to the screen). */
+diff --git a/app/src/main/java/com/matthew/rawlens/OutputCrop.kt b/app/src/main/java/com/matthew/rawlens/OutputCrop.kt
+index 696451d..9676405 100644
+--- a/app/src/main/java/com/matthew/rawlens/OutputCrop.kt
++++ b/app/src/main/java/com/matthew/rawlens/OutputCrop.kt
+@@ -41,6 +41,8 @@ internal object OutputCrop {
+ 
+     private data class Entry(val cameraId: String, val sinceNs: Long, val factor: Float)
+     private val entries = ArrayDeque<Entry>()
++    private data class ZoomEntry(val cameraId: String?, val timestampNs: Long, val factor: Float)
++    private val zoomEntries = ArrayDeque<ZoomEntry>()
+ 
+     /** Frames of [cameraId] from sensor time [sinceNs] on are framed with [factor]. */
+     @Synchronized fun record(cameraId: String, sinceNs: Long, factor: Float) {
+@@ -48,12 +50,27 @@ internal object OutputCrop {
+         while (entries.size > 64) entries.removeFirst()
+     }
+ 
+-    @Synchronized fun factor(cameraId: String?, timestampNs: Long): Float =
+-        entries.lastOrNull { it.cameraId == cameraId && it.sinceNs <= timestampNs }?.factor ?: 1f
++    /** Explicit per-merge zoom for frames of [metadata] while its HDR+ artifact is saved. */
++    @Synchronized fun addZoom(metadata: RawFrameMetadata, factor: Float) {
++        if (!factor.isFinite() || factor <= 1.001f) return
++        zoomEntries.removeAll { it.cameraId == metadata.cameraId && it.timestampNs == metadata.timestampNanos }
++        zoomEntries.addLast(ZoomEntry(metadata.cameraId, metadata.timestampNanos, factor.coerceIn(1f, 8f)))
++        while (zoomEntries.size > 16) zoomEntries.removeFirst()
++    }
++
++    @Synchronized fun removeZoom(metadata: RawFrameMetadata) {
++        zoomEntries.removeAll { it.cameraId == metadata.cameraId && it.timestampNs == metadata.timestampNanos }
++    }
++
++    @Synchronized fun factor(cameraId: String?, timestampNs: Long): Float {
++        val base = entries.lastOrNull { it.cameraId == cameraId && it.sinceNs <= timestampNs }?.factor ?: 1f
++        val zoom = zoomEntries.lastOrNull { it.cameraId == cameraId && it.timestampNs == timestampNs }?.factor ?: 1f
++        return (base * zoom).coerceIn(1f, 8f)
++    }
+ 
+     fun factor(metadata: RawFrameMetadata): Float = factor(metadata.cameraId, metadata.timestampNanos)
+ 
+-    @Synchronized internal fun clearForTest() = entries.clear()
++    @Synchronized internal fun clearForTest() { entries.clear(); zoomEntries.clear() }
+ 
+     /** Centred crop `[x, y, w, h]` of [w]x[h] by [factor], on a [align]-pixel grid (CFA phase); null = none. */
+     fun rect(w: Int, h: Int, factor: Float, align: Int = 4): IntArray? {
+diff --git a/app/src/main/java/com/matthew/rawlens/ZslMergeSaveJobs.kt b/app/src/main/java/com/matthew/rawlens/ZslMergeSaveJobs.kt
+index 706bdff..62d3f4a 100644
+--- a/app/src/main/java/com/matthew/rawlens/ZslMergeSaveJobs.kt
++++ b/app/src/main/java/com/matthew/rawlens/ZslMergeSaveJobs.kt
+@@ -254,6 +254,7 @@ internal class HdrPlusZslSaveJob(private val context: Context, private val host:
+                 wantMono = outputFormat.includesDng, wantPacked = outputFormat.includesJpeg, merged = true)
+         }.onFailure { Log.w(LOG_TAG, "HDR+ B&W failed; saving colour", it) }.getOrNull() else null
+         try {
++        OutputCrop.addZoom(refMetadata, settings.zoom.factor)
+         if (outputFormat.includesDng) {
+             if (mono != null) {
+                 referenceDng = MonoDngWriter.save(context, mono, refMetadata, captureTimeMillis, captureGps,
+@@ -322,6 +323,7 @@ internal class HdrPlusZslSaveJob(private val context: Context, private val host:
+             host.reportSaveState("HDR+ DNG SAVED")
+         }
+         } finally {
++            OutputCrop.removeZoom(refMetadata)
+             mono?.close()
+         }
+     }
