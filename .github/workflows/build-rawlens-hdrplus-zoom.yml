@@ -48,11 +48,11 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install platform 37, NDK 27, build tools and CMake 3.22.1
+      - name: Install platform 37.0, NDK 27, build tools and CMake 3.22.1
         shell: bash
         run: |
           set -euxo pipefail
-          sdkmanager platform-tools 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+          sdkmanager platform-tools 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
